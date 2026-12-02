@@ -1,0 +1,35 @@
+
+.sidebar {
+  width: 240px;
+  min-height: calc(100vh - 70px);
+  background: #ffffff;
+  padding: 25px 15px;
+  border-right: 1px solid #e5e7eb;
+}
+
+.sidebar h3 {
+  font-size: 13px;
+  color: #94a3b8;
+  margin: 0 10px 20px;
+  text-transform: uppercase;
+}
+
+.sidebar nav {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sidebar nav a {
+  text-decoration: none;
+  color: #64748b;
+  padding: 13px 15px;
+  border-radius: 8px;
+  font-size: 15px;
+  transition: 0.2s;
+}
+
+.sidebar nav a:hover {
+  background: #eff6ff;
+  color: #2563eb;
+}
