@@ -13,10 +13,9 @@
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@rollup/wasm-node": "latest",
     "@vitejs/plugin-react": "^4.3.0",
+    "rollup": "npm:@rollup/wasm-node@latest",
     "vite": "^6.0.0"
-  },
-  "allowScripts": {
-    "esbuild@0.25.12": true
   }
 }
