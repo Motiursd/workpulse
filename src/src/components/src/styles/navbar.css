@@ -1,0 +1,39 @@
+
+.navbar {
+  height: 70px;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 30px;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.navbar h2 {
+  font-size: 24px;
+  color: #2563eb;
+  font-weight: 700;
+}
+
+.navbar-right {
+  display: flex;
+  align-items: center;
+  gap: 25px;
+}
+
+.navbar-right input {
+  width: 250px;
+  padding: 12px 15px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  outline: none;
+}
+
+.navbar-right input:focus {
+  border-color: #2563eb;
+}
+
+.navbar-right span {
+  font-size: 14px;
+  color: #475569;
+}
