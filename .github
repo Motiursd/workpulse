@@ -1,0 +1,10 @@
+## What does this PR do?
+- [ ] Feature / Bugfix / Docs
+
+## Related ClickUp Task ID
+- Task ID:
+
+## Checklist
+- [ ] Code runs locally without errors
+- [ ] Tested on dev branch compatibility
+- [ ] No .env or secret keys committed
