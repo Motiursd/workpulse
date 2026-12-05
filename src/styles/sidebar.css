@@ -5,13 +5,13 @@
   background: #ffffff;
   padding: 25px 15px;
   border-right: 1px solid #e5e7eb;
+  box-sizing: border-box;
 }
 
 .sidebar h3 {
-  font-size: 13px;
-  color: #94a3b8;
-  margin: 0 10px 20px;
-  text-transform: uppercase;
+  margin-bottom: 25px;
+  color: #64748b;
+  font-size: 14px;
 }
 
 .sidebar nav {
@@ -20,16 +20,21 @@
   gap: 8px;
 }
 
-.sidebar nav a {
+.sidebar-link {
   text-decoration: none;
-  color: #64748b;
-  padding: 13px 15px;
+  color: #475569;
+  padding: 12px 15px;
   border-radius: 8px;
-  font-size: 15px;
   transition: 0.2s;
 }
 
-.sidebar nav a:hover {
-  background: #eff6ff;
+.sidebar-link:hover {
+  background: #f1f5f9;
   color: #2563eb;
+}
+
+.sidebar-link.active {
+  background: #dbeafe;
+  color: #2563eb;
+  font-weight: 600;
 }
