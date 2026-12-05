@@ -1,4 +1,5 @@
-﻿import DashboardLayout from "./src/components/DashboardLayout";
+﻿import React from 'react';
+import DashboardLayout from "./src/components/DashboardLayout";
 import "./src/styles/global.css";
 
 function App() {
