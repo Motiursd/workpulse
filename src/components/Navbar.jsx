@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+ import React from 'react';
+ import { useState } from 'react';
 import AIAssistantModal from './AIAssistantModal';
 import "../styles/navbar.css";
 
