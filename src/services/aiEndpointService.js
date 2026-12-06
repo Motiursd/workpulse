@@ -23,8 +23,27 @@ function checkRateLimit(now = Date.now()) {
   return { allowed: true, retryAfterSec: 0 };
 }
 
+function readEnvConfig() {
+  if (typeof globalThis !== 'undefined' && globalThis.__WORKPULSE_ENV__) {
+    return globalThis.__WORKPULSE_ENV__;
+  }
+  if (typeof process !== 'undefined' && process.env) {
+    return process.env;
+  }
+  return {};
+}
+
 export function getAIConfig() {
-  const env = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : {};
+  let env = readEnvConfig();
+  try {
+    const viteEnv = new Function('return typeof import.meta !== "undefined" ? import.meta.env : null')();
+    if (viteEnv && typeof viteEnv === 'object') {
+      env = { ...env, ...viteEnv };
+    }
+  } catch {
+    // Non-module/test runtime fallback
+  }
+
   const apiKey = String(env.VITE_AI_API_KEY || '').trim();
   const endpointUrl = String(env.VITE_AI_ENDPOINT_URL || '/api/ai/assist').trim();
 
