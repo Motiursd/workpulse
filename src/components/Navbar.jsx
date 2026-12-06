@@ -1,7 +1,7 @@
  import React from 'react';
  import { useState } from 'react';
 import AIAssistantModal from './AIAssistantModal';
-import '../styles/navbar.css';
+import "../styles/navbar.css";
 
 function Navbar() {
   const [aiOpen, setAiOpen] = useState(false);
