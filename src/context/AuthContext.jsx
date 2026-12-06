@@ -1,5 +1,6 @@
 import { createContext, useContext, useState } from 'react';
 import { authService } from '../services/authService';
+import { hasPermission, ROLES } from '../utils/permissions';
 
 const AuthContext = createContext(null);
 
@@ -49,16 +50,22 @@ export function AuthProvider({ children }) {
     }
   }
 
+  function can(permission) {
+    return hasPermission(user?.role, permission);
+  }
+
   return (
     <AuthContext.Provider
       value={{
         user,
+        role: user?.role || ROLES.MEMBER,
         isAuthenticated: Boolean(user),
         authLoading,
         authError,
         login,
         register,
         logout,
+        can,
       }}
     >
       {children}
