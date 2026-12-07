@@ -40,8 +40,9 @@ describe('aiEndpointService', () => {
       VITE_AI_ENDPOINT_URL: 'https://example.test/api/ai',
     };
 
-    global.fetch = jest.fn().mockResolvedValue({
+    global.fetch = jest.fn().mockResolvedValueOnce({
       ok: true,
+      status: 200,
       json: async () => ({ reply: 'Generated sprint checklist' }),
     });
 
