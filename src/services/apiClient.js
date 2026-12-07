@@ -30,18 +30,30 @@ export async function apiRequest(endpoint, options = {}) {
     });
 
     const contentType = response.headers.get('content-type') || '';
-    const data = contentType.includes('application/json')
+    const payload = contentType.includes('application/json')
       ? await response.json()
       : await response.text();
 
     if (!response.ok) {
+      if (response.status === 401) {
+        setAuthToken(null);
+      }
       const message =
-        (typeof data === 'object' && (data?.message || data?.error)) ||
+        (typeof payload === 'object' && (payload?.message || payload?.error)) ||
         `Request failed with status ${response.status}`;
       throw new Error(message);
     }
 
-    return data;
+    if (
+      payload &&
+      typeof payload === 'object' &&
+      'success' in payload &&
+      'data' in payload
+    ) {
+      return payload.data;
+    }
+
+    return payload;
   } catch (error) {
     throw new Error(error?.message || 'Network error occurred');
   }
@@ -50,3 +62,11 @@ export async function apiRequest(endpoint, options = {}) {
 export function mockDelay(ms = 200) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
+const apiClient = {
+  getAuthToken,
+  setAuthToken,
+  apiRequest,
+  mockDelay,
+};
+
+export default apiClient;

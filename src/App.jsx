@@ -1,15 +1,29 @@
-import React from "react";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+﻿import React from "react";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 
 import Navbar from "./components/Navbar";
 import Sidebar from "./components/Sidebar";
-import Dashboard from "./components/DashboardLayout";
+import DashboardLayout from "./components/DashboardLayout";
+import Projects from "./pages/Projects";
+import Tasks from "./pages/Tasks";
+import Team from "./pages/Team";
+import Calendar from "./pages/Calendar";
+import Settings from "./pages/Settings";
+import Login from "./pages/Login";
+import Register from "./pages/Register";
 
-function Placeholder({ title }) {
+function WorkspaceShell({ children }) {
   return (
-    <div style={{ padding: "30px" }}>
-      <h1>{title}</h1>
-      <p>Welcome to WorkPulse!</p>
+    <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
+      <Navbar />
+
+      <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
+        <Sidebar />
+
+        <main style={{ flex: 1, minWidth: 0, backgroundColor: "#f8fafc" }}>
+          {children}
+        </main>
+      </div>
     </div>
   );
 }
@@ -17,42 +31,62 @@ function Placeholder({ title }) {
 function App() {
   return (
     <BrowserRouter>
-      <Navbar />
+      <Routes>
+        <Route path="/login" element={<Login />} />
+        <Route path="/register" element={<Register />} />
 
-      <div style={{ display: "flex" }}>
-        <Sidebar />
+        <Route
+          path="/"
+          element={
+            <WorkspaceShell>
+              <DashboardLayout />
+            </WorkspaceShell>
+          }
+        />
+        <Route path="/dashboard" element={<Navigate to="/" replace />} />
+        <Route
+          path="/projects"
+          element={
+            <WorkspaceShell>
+              <Projects />
+            </WorkspaceShell>
+          }
+        />
+        <Route
+          path="/tasks"
+          element={
+            <WorkspaceShell>
+              <Tasks />
+            </WorkspaceShell>
+          }
+        />
+        <Route
+          path="/team"
+          element={
+            <WorkspaceShell>
+              <Team />
+            </WorkspaceShell>
+          }
+        />
+        <Route
+          path="/calendar"
+          element={
+            <WorkspaceShell>
+              <Calendar />
+            </WorkspaceShell>
+          }
+        />
+        <Route
+          path="/settings"
+          element={
+            <WorkspaceShell>
+              <Settings />
+            </WorkspaceShell>
+          }
+        />
 
-        <main style={{ flex: 1, minWidth: 0 }}>
-          <Routes>
-            <Route path="/" element={<Dashboard />} />
-
-            <Route
-              path="/projects"
-              element={<Placeholder title="Projects" />}
-            />
-
-            <Route
-              path="/tasks"
-              element={<Placeholder title="My Tasks" />}
-            />
-
-            <Route
-              path="/team"
-              element={<Placeholder title="Team" />}
-            />
-
-            <Route
-              path="/login"
-              element={<Placeholder title="Login" />}
-            />
-
-            <Route
-              path="/register"
-              element={<Placeholder title="Register" />}
-            />
-          </Routes>
-        </main>
-      </div>
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
     </BrowserRouter>
   );
 }
