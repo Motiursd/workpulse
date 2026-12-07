@@ -1,20 +1,23 @@
 import React from 'react';
 
 export default function TaskFilterBar({
-  searchQuery,
+  searchQuery = '',
   onSearchChange,
-  statusFilter,
+  statusFilter = 'all',
   onStatusChange,
-  priorityFilter,
+  priorityFilter = 'all',
   onPriorityChange,
-  sortBy,
+  sortBy = 'newest',
   onSortChange,
   onReset,
 }) {
+  const normalizedStatus = String(statusFilter || 'all').toLowerCase();
+  const normalizedPriority = String(priorityFilter || 'all').toLowerCase();
+
   const hasActiveFilters =
     Boolean(searchQuery?.trim()) ||
-    statusFilter !== 'all' ||
-    priorityFilter !== 'all' ||
+    normalizedStatus !== 'all' ||
+    normalizedPriority !== 'all' ||
     sortBy !== 'newest';
 
   const controlStyle = {
@@ -41,19 +44,27 @@ export default function TaskFilterBar({
         marginBottom: '16px',
       }}
     >
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', flex: 1, minWidth: '240px' }}>
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: '10px',
+          flex: 1,
+          minWidth: '240px',
+        }}
+      >
         <input
           type="search"
           value={searchQuery}
-          onChange={(e) => onSearchChange(e.target.value)}
-          placeholder="Search tasks by title or assignee..."
+          onChange={(e) => onSearchChange && onSearchChange(e.target.value)}
+          placeholder="Search tasks by title, project, or assignee..."
           aria-label="Search tasks"
           style={{ ...controlStyle, flex: '1 1 220px' }}
         />
 
         <select
-          value={statusFilter}
-          onChange={(e) => onStatusChange(e.target.value)}
+          value={normalizedStatus}
+          onChange={(e) => onStatusChange && onStatusChange(e.target.value)}
           aria-label="Filter by status"
           style={controlStyle}
         >
@@ -64,8 +75,8 @@ export default function TaskFilterBar({
         </select>
 
         <select
-          value={priorityFilter}
-          onChange={(e) => onPriorityChange(e.target.value)}
+          value={normalizedPriority}
+          onChange={(e) => onPriorityChange && onPriorityChange(e.target.value)}
           aria-label="Filter by priority"
           style={controlStyle}
         >
@@ -77,7 +88,7 @@ export default function TaskFilterBar({
 
         <select
           value={sortBy}
-          onChange={(e) => onSortChange(e.target.value)}
+          onChange={(e) => onSortChange && onSortChange(e.target.value)}
           aria-label="Sort tasks"
           style={controlStyle}
         >
@@ -87,7 +98,7 @@ export default function TaskFilterBar({
         </select>
       </div>
 
-      {hasActiveFilters && (
+      {hasActiveFilters && onReset && (
         <button
           type="button"
           onClick={onReset}

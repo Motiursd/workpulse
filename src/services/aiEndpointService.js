@@ -1,4 +1,4 @@
-import { createServiceLogger, handleServiceError, validatePayload } from './serverSupport';
+import { createServiceLogger, handleServiceError, validatePayload } from './serverSupport.js';
 
 const logger = createServiceLogger('AI-01');
 
@@ -24,28 +24,36 @@ function checkRateLimit(now = Date.now()) {
 }
 
 function readEnvConfig() {
-  if (typeof globalThis !== 'undefined' && globalThis.__WORKPULSE_ENV__) {
+  if (
+    typeof globalThis !== 'undefined' &&
+    globalThis.__WORKPULSE_ENV__ &&
+    typeof globalThis.__WORKPULSE_ENV__ === 'object'
+  ) {
     return globalThis.__WORKPULSE_ENV__;
   }
-  if (typeof process !== 'undefined' && process.env) {
+  if (typeof process !== 'undefined' && process.env && typeof process.env === 'object') {
     return process.env;
   }
   return {};
 }
 
 export function getAIConfig() {
-  let env = readEnvConfig();
+  let env = { ...readEnvConfig() };
+
   try {
-    const viteEnv = new Function('return typeof import.meta !== "undefined" ? import.meta.env : null')();
+    const viteEnv = new Function(
+      'return typeof import.meta !== "undefined" ? import.meta.env : null'
+    )();
     if (viteEnv && typeof viteEnv === 'object') {
       env = { ...env, ...viteEnv };
     }
   } catch {
-    // Non-module/test runtime fallback
+    // Non-module / Jest test runtime fallback
   }
 
   const apiKey = String(env.VITE_AI_API_KEY || '').trim();
-  const endpointUrl = String(env.VITE_AI_ENDPOINT_URL || '/api/ai/assist').trim();
+  const endpointUrl =
+    String(env.VITE_AI_ENDPOINT_URL || '/api/ai/assist').trim() || '/api/ai/assist';
 
   return {
     hasApiKey: Boolean(apiKey),
@@ -56,7 +64,7 @@ export function getAIConfig() {
 
 export function buildSafeFallback({ prompt, context = 'WorkPulse', reason = 'fallback' }) {
   const safePrompt = String(prompt || '').trim();
-  const safeContext = String(context || 'WorkPulse').trim();
+  const safeContext = String(context || 'WorkPulse').trim() || 'WorkPulse';
 
   return {
     success: true,
@@ -86,7 +94,7 @@ export async function invokeAIEndpoint({ prompt, context = 'WorkPulse' }) {
 
   const rateCheck = checkRateLimit();
   if (!rateCheck.allowed) {
-    logger.log('WARN', `Rate limit reached. Retry after ${rateCheck.retryAfterSec}s`);
+    logger('warn', `Rate limit reached. Retry after ${rateCheck.retryAfterSec}s`);
     return {
       ...buildSafeFallback({ prompt, context, reason: 'rate_limited' }),
       rateLimited: true,
@@ -96,7 +104,7 @@ export async function invokeAIEndpoint({ prompt, context = 'WorkPulse' }) {
 
   const config = getAIConfig();
   if (!config.hasApiKey) {
-    logger.log('INFO', 'No VITE_AI_API_KEY found in .env; returning safe fallback response');
+    logger('info', 'No VITE_AI_API_KEY found in .env; returning safe fallback response');
     return buildSafeFallback({ prompt, context, reason: 'missing_api_key' });
   }
 
@@ -110,9 +118,11 @@ export async function invokeAIEndpoint({ prompt, context = 'WorkPulse' }) {
       body: JSON.stringify({ prompt: prompt.trim(), context }),
     });
 
-    if (!response.ok) {
-      logger.log('WARN', `AI endpoint returned HTTP ${response.status}; using fallback`);
-      return buildSafeFallback({ prompt, context, reason: `http_${response.status}` });
+    if (!response || !response.ok) {
+      const statusCode =
+        response && response.status !== undefined ? response.status : 'unknown';
+      logger('warn', `AI endpoint returned HTTP ${statusCode}; using fallback`);
+      return buildSafeFallback({ prompt, context, reason: `http_${statusCode}` });
     }
 
     const data = await response.json();
@@ -122,7 +132,7 @@ export async function invokeAIEndpoint({ prompt, context = 'WorkPulse' }) {
       return buildSafeFallback({ prompt, context, reason: 'empty_response' });
     }
 
-    logger.log('INFO', 'AI endpoint responded successfully');
+    logger('info', 'AI endpoint responded successfully');
     return {
       success: true,
       fallback: false,

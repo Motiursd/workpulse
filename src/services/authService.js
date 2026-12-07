@@ -1,6 +1,6 @@
 import { apiRequest, mockDelay, setAuthToken } from './apiClient';
+const USE_MOCK = import.meta.env.VITE_USE_MOCK !== 'false';
 
-const USE_MOCK = true;
 const USER_KEY = 'workpulse_current_user';
 
 function saveSession(user, token = 'mock-jwt-token') {

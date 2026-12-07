@@ -1,6 +1,6 @@
 import { apiRequest, mockDelay } from './apiClient';
 
-const USE_MOCK = true;
+const USE_MOCK = import.meta.env.VITE_USE_MOCK !== 'false';
 const STORAGE_KEY = 'workpulse_projects_v1';
 
 const DEFAULT_PROJECTS = [
