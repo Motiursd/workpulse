@@ -1,8 +1,9 @@
-
-import React from 'react';
+import React from "react";
+import { Link } from "react-router-dom";
 import "../styles/dashboard.css";
+import "../styles/global.css";
 
-function Dashboard() {
+function DashboardLayout() {
   const projects = [
     {
       id: 1,
@@ -35,14 +36,14 @@ function Dashboard() {
   ];
 
   return (
-    <div className="dashboard">
+    <main className="dashboard" style={{ flex: 1, padding: "24px" }}>
       <div className="dashboard-heading">
         <div>
           <h1>Dashboard</h1>
           <p>Welcome back! Here is your project overview.</p>
         </div>
 
-        <button className="create-project-btn">
+        <button type="button" className="create-project-btn">
           + Create Project
         </button>
       </div>
@@ -59,7 +60,7 @@ function Dashboard() {
       <section className="recent-projects">
         <div className="section-heading">
           <h2>Recent Projects</h2>
-          <a href="/projects">View All</a>
+          <Link to="/projects">View All</Link>
         </div>
 
         <div className="project-list">
@@ -87,8 +88,8 @@ function Dashboard() {
           ))}
         </div>
       </section>
-    </div>
+    </main>
   );
 }
 
-export default Dashboard;
+export default DashboardLayout;

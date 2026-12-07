@@ -1,83 +1,99 @@
-import React, { useState } from 'react';
-import { aiAPI } from '../services/api';
+import React, { useEffect, useState } from 'react';
+import { generateAIAssistance, PROMPT_TEMPLATES } from '../services/aiService';
+import { useToast } from '../context/ToastContext';
+import SkeletonLoader from './SkeletonLoader';
 
-const PROMPT_TEMPLATES = [
-  {
-    label: 'Break task into subtasks',
-    prompt: 'Create actionable subtasks for building a full-stack project dashboard with role-based access.',
-  },
-  {
-    label: 'Sprint progress summary',
-    prompt: 'Summarize current sprint progress across frontend UI, API planning, and security tasks.',
-  },
-  {
-    label: 'Risk & blocker check',
-    prompt: 'Identify potential integration bottlenecks between React frontend, Express API, and database.',
-  },
-];
-
-function buildSmartFallback(promptText) {
-  const clean = promptText.trim();
-  return [
-    `1. Clarify scope & acceptance criteria for: "${clean}"`,
-    '2. Break implementation into small frontend, API, and validation steps',
-    '3. Verify edge cases, error handling, and responsive UI states',
-    '4. Test on dev branch and update task status in ClickUp',
-  ].join('\n');
-}
-
-export default function AIAssistantModal({ isOpen, onClose, projectTitle = 'WorkPulse' }) {
-  const [prompt, setPrompt] = useState(PROMPT_TEMPLATES[0].prompt);
+export default function AIAssistantModal({
+  isOpen = true,
+  onClose,
+  contextTitle = 'WorkPulse Sprint',
+  onApplySuggestion,
+}) {
+  const { showToast } = useToast();
+  const [prompt, setPrompt] = useState('');
   const [responseText, setResponseText] = useState('');
   const [loading, setLoading] = useState(false);
-  const [modeBadge, setModeBadge] = useState('Ready');
+  const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') onClose?.();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
-  const handleGenerate = async (e) => {
+  const handleSelectTemplate = (templatePrompt) => {
+    setPrompt(templatePrompt);
+    setErrorMsg('');
+  };
+
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!prompt.trim()) return;
-
+    setErrorMsg('');
     setLoading(true);
-    setResponseText('');
 
-    const apiResult = await aiAPI.suggestSubtasks({
-      projectTitle,
-      prompt: prompt.trim(),
-    });
-
-    if (apiResult.success && apiResult.data?.output) {
-      setResponseText(apiResult.data.output);
-      setModeBadge('Live API');
-    } else {
-      setResponseText(buildSmartFallback(prompt));
-      setModeBadge('Smart Assistant (Offline Fallback)');
+    try {
+      const result = await generateAIAssistance({ prompt, contextTitle });
+      setResponseText(result.text);
+      showToast(
+        result.source === 'backend'
+          ? 'AI suggestion generated'
+          : 'Structured suggestion generated (fallback mode)',
+        'info'
+      );
+    } catch (err) {
+      const msg = err?.message || 'Could not generate AI assistance.';
+      setErrorMsg(msg);
+      showToast(msg, 'error');
+    } finally {
+      setLoading(false);
     }
+  };
 
-    setLoading(false);
+  const handleCopy = async () => {
+    if (!responseText) return;
+    try {
+      await navigator.clipboard.writeText(responseText);
+      showToast('Copied response to clipboard', 'success');
+    } catch {
+      showToast('Unable to copy automatically', 'error');
+    }
   };
 
   return (
     <div
+      onClick={onClose}
       style={{
         position: 'fixed',
         inset: 0,
+        zIndex: 9997,
         backgroundColor: 'rgba(15, 23, 42, 0.55)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        zIndex: 1000,
         padding: '16px',
       }}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="AI Assistant"
+        onClick={(e) => e.stopPropagation()}
         style={{
           width: '100%',
-          maxWidth: '580px',
-          backgroundColor: '#ffffff',
-          borderRadius: '12px',
-          padding: '20px',
-          boxShadow: '0 20px 40px rgba(0, 0, 0, 0.2)',
+          maxWidth: '640px',
+          maxHeight: '88vh',
+          overflowY: 'auto',
+          padding: '22px',
+          borderRadius: '14px',
+          backgroundColor: 'var(--bg-surface, #ffffff)',
+          color: 'var(--text-primary, #0f172a)',
+          border: '1px solid var(--border-subtle, #e2e8f0)',
+          boxShadow: '0 20px 44px rgba(0, 0, 0, 0.25)',
         }}
       >
         <div
@@ -85,101 +101,169 @@ export default function AIAssistantModal({ isOpen, onClose, projectTitle = 'Work
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
-            marginBottom: '12px',
+            marginBottom: '14px',
           }}
         >
           <div>
-            <h3 style={{ margin: 0, fontSize: '18px' }}>
-              WorkPulse AI Assistant — {projectTitle}
-            </h3>
-            <span style={{ fontSize: '12px', color: '#64748b' }}>
-              Status: {modeBadge}
-            </span>
+            <h2 style={{ margin: 0, fontSize: '18px' }}>AI Assistant</h2>
+            <p style={{ margin: '4px 0 0', fontSize: '12px', color: 'var(--text-muted, #475569)' }}>
+              Context: {contextTitle}
+            </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            style={{
-              border: 'none',
-              background: '#f1f5f9',
-              borderRadius: '6px',
-              padding: '6px 10px',
-              cursor: 'pointer',
-              fontWeight: 600,
-            }}
-          >
-            Close
-          </button>
-        </div>
-
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
-          {PROMPT_TEMPLATES.map((item) => (
+          {onClose && (
             <button
-              key={item.label}
               type="button"
-              onClick={() => setPrompt(item.prompt)}
+              onClick={onClose}
+              aria-label="Close AI Assistant"
               style={{
-                fontSize: '12px',
+                border: '1px solid var(--border-subtle, #cbd5e1)',
+                background: 'transparent',
+                color: 'inherit',
+                borderRadius: '8px',
                 padding: '6px 10px',
-                borderRadius: '999px',
-                border: '1px solid #cbd5e1',
-                background: '#f8fafc',
                 cursor: 'pointer',
               }}
             >
-              {item.label}
+              ✕
+            </button>
+          )}
+        </div>
+
+        {/* Structured Prompt Templates */}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '14px' }}>
+          {PROMPT_TEMPLATES.map((tpl) => (
+            <button
+              key={tpl.id}
+              type="button"
+              disabled={loading}
+              onClick={() => handleSelectTemplate(tpl.prompt)}
+              style={{
+                padding: '6px 12px',
+                borderRadius: '999px',
+                border: '1px solid var(--border-subtle, #cbd5e1)',
+                backgroundColor: 'rgba(37, 99, 235, 0.08)',
+                color: 'inherit',
+                fontSize: '12px',
+                fontWeight: 500,
+                cursor: loading ? 'not-allowed' : 'pointer',
+              }}
+            >
+              + {tpl.label}
             </button>
           ))}
         </div>
 
-        <form onSubmit={handleGenerate}>
+        {/* Prompt Form */}
+        <form onSubmit={handleSubmit}>
           <textarea
             rows={3}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            placeholder="Ask AI to break down tasks, summarize progress, or spot risks..."
+            placeholder="Ask for task breakdowns, sprint summaries, or edge cases..."
+            disabled={loading}
             style={{
               width: '100%',
-              padding: '10px',
-              borderRadius: '8px',
-              border: '1px solid #cbd5e1',
-              fontFamily: 'inherit',
-              marginBottom: '12px',
               boxSizing: 'border-box',
+              padding: '10px 12px',
+              borderRadius: '10px',
+              border: '1px solid var(--border-subtle, #cbd5e1)',
+              backgroundColor: 'transparent',
+              color: 'inherit',
+              fontSize: '14px',
+              resize: 'vertical',
             }}
           />
 
-          <button
-            type="submit"
-            disabled={loading}
-            style={{
-              padding: '8px 16px',
-              borderRadius: '8px',
-              border: 'none',
-              backgroundColor: '#2563eb',
-              color: '#ffffff',
-              fontWeight: 600,
-              cursor: loading ? 'not-allowed' : 'pointer',
-            }}
-          >
-            {loading ? 'Generating...' : 'Generate Suggestions'}
-          </button>
+          {errorMsg && (
+            <p style={{ color: '#dc2626', fontSize: '13px', margin: '8px 0 0' }}>{errorMsg}</p>
+          )}
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '12px' }}>
+            <button
+              type="submit"
+              disabled={loading}
+              style={{
+                padding: '9px 16px',
+                borderRadius: '8px',
+                border: 'none',
+                backgroundColor: '#2563eb',
+                color: '#ffffff',
+                fontWeight: 600,
+                cursor: loading ? 'not-allowed' : 'pointer',
+                opacity: loading ? 0.7 : 1,
+              }}
+            >
+              {loading ? 'Generating...' : 'Generate'}
+            </button>
+          </div>
         </form>
 
-        {responseText && (
+        {/* Loading Skeleton */}
+        {loading && (
+          <div style={{ marginTop: '16px' }}>
+            <SkeletonLoader count={2} height="68px" />
+          </div>
+        )}
+
+        {/* Response Output */}
+        {!loading && responseText && (
           <div
             style={{
               marginTop: '16px',
-              padding: '12px',
-              borderRadius: '8px',
-              backgroundColor: '#f8fafc',
-              border: '1px solid #e2e8f0',
-              whiteSpace: 'pre-line',
-              fontSize: '14px',
-              lineHeight: 1.5,
+              padding: '14px',
+              borderRadius: '10px',
+              border: '1px solid var(--border-subtle, #e2e8f0)',
+              backgroundColor: 'rgba(148, 163, 184, 0.08)',
             }}
           >
-            {responseText}
+            <pre
+              style={{
+                margin: 0,
+                whiteSpace: 'pre-wrap',
+                fontFamily: 'inherit',
+                fontSize: '13px',
+                lineHeight: 1.5,
+              }}
+            >
+              {responseText}
+            </pre>
+
+            <div style={{ display: 'flex', gap: '10px', marginTop: '12px' }}>
+              <button
+                type="button"
+                onClick={handleCopy}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: '8px',
+                  border: '1px solid var(--border-subtle, #cbd5e1)',
+                  background: 'transparent',
+                  color: 'inherit',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Copy Output
+              </button>
+              {typeof onApplySuggestion === 'function' && (
+                <button
+                  type="button"
+                  onClick={() => onApplySuggestion(responseText)}
+                  style={{
+                    padding: '6px 12px',
+                    borderRadius: '8px',
+                    border: 'none',
+                    backgroundColor: '#16a34a',
+                    color: '#ffffff',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Use Suggestion
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>
