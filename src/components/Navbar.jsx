@@ -1,38 +1,19 @@
-import React, { useEffect, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import React, { useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { useAuth } from "../context/AuthContext";
+import { useToast } from "../context/ToastContext";
 import AIAssistantModal from "./AIAssistantModal";
 import "../styles/navbar.css";
 
-const AUTH_SESSION_KEY = "workpulse_auth_session_v1";
-
-function readAuthSession() {
-  try {
-    const raw = localStorage.getItem(AUTH_SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
 function Navbar() {
   const [aiOpen, setAiOpen] = useState(false);
-  const [session, setSession] = useState(readAuthSession);
-  const location = useLocation();
+  const { user, isAuthenticated, authLoading, logout } = useAuth();
+  const { showToast } = useToast();
   const navigate = useNavigate();
 
-  useEffect(() => {
-    setSession(readAuthSession());
-  }, [location.pathname]);
-
-  const handleLogout = () => {
-    try {
-      localStorage.removeItem(AUTH_SESSION_KEY);
-    } catch {
-      // Ignore storage errors
-    }
-    setSession(null);
+  const handleLogout = async () => {
+    await logout();
+    showToast("You have been signed out.", "info");
     navigate("/login", { replace: true });
   };
 
@@ -74,7 +55,7 @@ function Navbar() {
             AI Assistant
           </button>
 
-          {session ? (
+          {isAuthenticated && user ? (
             <>
               <span
                 style={{
@@ -86,12 +67,13 @@ function Navbar() {
                   backgroundColor: "#f1f5f9",
                 }}
               >
-                {session.name || session.email || "Signed In"}
+                {user.name || user.email || "Signed In"}
               </span>
 
               <button
                 type="button"
                 onClick={handleLogout}
+                disabled={authLoading}
                 style={{
                   padding: "6px 12px",
                   borderRadius: "8px",
@@ -100,10 +82,10 @@ function Navbar() {
                   color: "#dc2626",
                   fontWeight: 600,
                   fontSize: "13px",
-                  cursor: "pointer",
+                  cursor: authLoading ? "not-allowed" : "pointer",
                 }}
               >
-                Logout
+                {authLoading ? "Logging out..." : "Logout"}
               </button>
             </>
           ) : (
