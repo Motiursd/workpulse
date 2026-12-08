@@ -5,6 +5,12 @@
       {
         targets: { node: "current" }
       }
+    ],
+    [
+      "@babel/preset-react",
+      {
+        runtime: "automatic"
+      }
     ]
   ]
 };
