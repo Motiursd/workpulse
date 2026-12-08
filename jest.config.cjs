@@ -1,11 +1,11 @@
 ﻿module.exports = {
-  testEnvironment: 'node',
+  testEnvironment: "jsdom",
+  setupFilesAfterEnv: ["<rootDir>/tests/setupTests.js"],
   transform: {
-    '^.+\\.jsx?$': 'babel-jest',
+    "^.+\\.jsx?$": "babel-jest"
   },
-  roots: ['<rootDir>/tests'],
-  collectCoverageFrom: [
-    'src/services/serverSupport.js',
-    'src/services/aiEndpointService.js',
-  ],
+  moduleNameMapper: {
+    "\\.(css|less|scss|sass)$": "identity-obj-proxy"
+  },
+  roots: ["<rootDir>/tests"]
 };

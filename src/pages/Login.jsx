@@ -1,81 +1,142 @@
-import React, { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import React, { useEffect, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useAuth } from "../context/AuthContext";
+import { useToast } from "../context/ToastContext";
 import "../styles/dashboard.css";
 
-const AUTH_SESSION_KEY = "workpulse_auth_session_v1";
-const REGISTERED_USERS_KEY = "workpulse_registered_users_v1";
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-function loadRegisteredUsers() {
-  try {
-    const raw = localStorage.getItem(REGISTERED_USERS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
+function validateLoginForm({ email, password }) {
+  const fieldErrors = {};
+  const trimmedEmail = email.trim();
+
+  if (!trimmedEmail) {
+    fieldErrors.email = "Email address is required.";
+  } else if (!EMAIL_REGEX.test(trimmedEmail)) {
+    fieldErrors.email = "Please enter a valid email address (e.g., name@example.com).";
   }
+
+  if (!password) {
+    fieldErrors.password = "Password is required.";
+  } else if (password.length < 6) {
+    fieldErrors.password = "Password must be at least 6 characters long.";
+  }
+
+  return fieldErrors;
 }
 
 const Login = () => {
   const navigate = useNavigate();
+  const location = useLocation();
+  const { login, isAuthenticated } = useAuth();
+  const toast = useToast();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
-  const [error, setError] = useState("");
+  const [touched, setTouched] = useState({ email: false, password: false });
+  const [errors, setErrors] = useState({});
+  const [formError, setFormError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = (e) => {
+  const redirectTo = location.state?.from?.pathname || "/";
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      navigate(redirectTo, { replace: true });
+    }
+  }, [isAuthenticated, navigate, redirectTo]);
+
+  const notifySuccess = (message) => {
+    if (typeof toast?.success === "function") {
+      toast.success(message);
+    } else if (typeof toast?.showToast === "function") {
+      toast.showToast(message, "success");
+    } else if (typeof toast?.addToast === "function") {
+      toast.addToast(message, "success");
+    }
+  };
+
+  const handleFieldChange = (field, value) => {
+    if (formError) setFormError("");
+
+    if (field === "email") {
+      setEmail(value);
+      if (touched.email || errors.email) {
+        const nextErrors = validateLoginForm({ email: value, password });
+        setErrors((prev) => ({ ...prev, email: nextErrors.email || "" }));
+      }
+    }
+
+    if (field === "password") {
+      setPassword(value);
+      if (touched.password || errors.password) {
+        const nextErrors = validateLoginForm({ email, password: value });
+        setErrors((prev) => ({ ...prev, password: nextErrors.password || "" }));
+      }
+    }
+  };
+
+  const handleFieldBlur = (field) => {
+    setTouched((prev) => ({ ...prev, [field]: true }));
+    const nextErrors = validateLoginForm({ email, password });
+    setErrors((prev) => ({ ...prev, [field]: nextErrors[field] || "" }));
+  };
+
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (submitting) return;
 
-    const trimmedEmail = email.trim().toLowerCase();
-    if (!trimmedEmail || !trimmedEmail.includes("@")) {
-      setError("Please enter a valid email address.");
-      return;
-    }
-    if (!password.trim() || password.length < 4) {
-      setError("Please enter your password (at least 4 characters).");
+    setTouched({ email: true, password: true });
+    setFormError("");
+
+    const validationErrors = validateLoginForm({ email, password });
+    setErrors(validationErrors);
+
+    if (Object.keys(validationErrors).length > 0) {
       return;
     }
 
     setSubmitting(true);
-    setError("");
 
     try {
-      const users = loadRegisteredUsers();
-      const matchedUser = users.find(
-        (u) => String(u.email || "").toLowerCase() === trimmedEmail
+      const normalizedEmail = email.trim().toLowerCase();
+      const result = await Promise.resolve(
+        login({
+          email: normalizedEmail,
+          password,
+          rememberMe,
+        })
       );
 
-      if (matchedUser && matchedUser.password && matchedUser.password !== password) {
-        setError("Incorrect password for this account.");
+      if (result && result.ok === false) {
+        setFormError(result.error || "Invalid email or password.");
         setSubmitting(false);
         return;
       }
 
-      const displayName =
-        matchedUser?.name ||
-        trimmedEmail
-          .split("@")[0]
-          .replace(/[._-]+/g, " ")
-          .replace(/\b\w/g, (ch) => ch.toUpperCase());
-
-      const session = {
-        name: displayName || "WorkPulse Member",
-        email: trimmedEmail,
-        role: matchedUser?.role || "Frontend & Full-Stack Lead",
-        rememberMe,
-        loggedInAt: new Date().toISOString(),
-      };
-
-      localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(session));
-      navigate("/", { replace: true });
-    } catch {
-      setError("Unable to sign in right now. Please try again.");
+      notifySuccess("Signed in to WorkPulse.");
+      navigate(redirectTo, { replace: true });
+    } catch (err) {
+      setFormError(
+        err?.message || "Unable to sign in right now. Please try again."
+      );
       setSubmitting(false);
     }
   };
+
+  const getInputStyle = (hasError) => ({
+    padding: "10px 12px",
+    borderRadius: "8px",
+    border: `1px solid ${hasError ? "#ef4444" : "#cbd5e1"}`,
+    fontSize: "14px",
+    width: "100%",
+    boxSizing: "border-box",
+    outline: "none",
+    backgroundColor: "#ffffff",
+    color: "#0f172a",
+  });
 
   return (
     <div
@@ -117,7 +178,7 @@ const Login = () => {
           </p>
         </div>
 
-        {error && (
+        {formError && (
           <div
             role="alert"
             style={{
@@ -130,12 +191,13 @@ const Login = () => {
               marginBottom: "16px",
             }}
           >
-            {error}
+            {formError}
           </div>
         )}
 
         <form
           onSubmit={handleSubmit}
+          noValidate
           style={{ display: "flex", flexDirection: "column", gap: "14px" }}
         >
           <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
@@ -147,19 +209,26 @@ const Login = () => {
             </label>
             <input
               id="login-email"
+              name="email"
               type="email"
-              required
               autoComplete="email"
               placeholder="motiur@workpulse.dev"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              style={{
-                padding: "10px 12px",
-                borderRadius: "8px",
-                border: "1px solid #cbd5e1",
-                fontSize: "14px",
-              }}
+              aria-invalid={Boolean(errors.email)}
+              aria-describedby={errors.email ? "login-email-error" : undefined}
+              onChange={(e) => handleFieldChange("email", e.target.value)}
+              onBlur={() => handleFieldBlur("email")}
+              style={getInputStyle(Boolean(errors.email))}
             />
+            {errors.email && (
+              <span
+                id="login-email-error"
+                role="alert"
+                style={{ fontSize: "12px", color: "#dc2626" }}
+              >
+                {errors.email}
+              </span>
+            )}
           </div>
 
           <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
@@ -169,21 +238,53 @@ const Login = () => {
             >
               Password
             </label>
-            <input
-              id="login-password"
-              type="password"
-              required
-              autoComplete="current-password"
-              placeholder="••••••••"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              style={{
-                padding: "10px 12px",
-                borderRadius: "8px",
-                border: "1px solid #cbd5e1",
-                fontSize: "14px",
-              }}
-            />
+            <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
+              <input
+                id="login-password"
+                name="password"
+                type={showPassword ? "text" : "password"}
+                autoComplete="current-password"
+                placeholder="••••••••"
+                value={password}
+                aria-invalid={Boolean(errors.password)}
+                aria-describedby={
+                  errors.password ? "login-password-error" : undefined
+                }
+                onChange={(e) => handleFieldChange("password", e.target.value)}
+                onBlur={() => handleFieldBlur("password")}
+                style={{
+                  ...getInputStyle(Boolean(errors.password)),
+                  paddingRight: "64px",
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                style={{
+                  position: "absolute",
+                  right: "10px",
+                  background: "transparent",
+                  border: "none",
+                  color: "#475569",
+                  fontSize: "12px",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                  padding: "4px 6px",
+                }}
+              >
+                {showPassword ? "Hide" : "Show"}
+              </button>
+            </div>
+            {errors.password && (
+              <span
+                id="login-password-error"
+                role="alert"
+                style={{ fontSize: "12px", color: "#dc2626" }}
+              >
+                {errors.password}
+              </span>
+            )}
           </div>
 
           <label
