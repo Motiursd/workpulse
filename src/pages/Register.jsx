@@ -4,7 +4,7 @@ import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import "../styles/dashboard.css";
 
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 function getPasswordStrength(password) {
   if (!password) {
@@ -26,7 +26,13 @@ function getPasswordStrength(password) {
   return { score, label: "Strong", color: "#16a34a", width: "100%" };
 }
 
-function validateRegisterForm({ fullName, email, role, password, confirmPassword }) {
+function validateRegisterForm({
+  fullName,
+  email,
+  role,
+  password,
+  confirmPassword,
+}) {
   const fieldErrors = {};
   const cleanName = fullName.trim();
   const cleanEmail = email.trim();
@@ -40,7 +46,8 @@ function validateRegisterForm({ fullName, email, role, password, confirmPassword
   if (!cleanEmail) {
     fieldErrors.email = "Email address is required.";
   } else if (!EMAIL_REGEX.test(cleanEmail)) {
-    fieldErrors.email = "Please enter a valid email address (e.g., name@example.com).";
+    fieldErrors.email =
+      "Please enter a valid email address (e.g., name@example.com).";
   }
 
   if (!role || !role.trim()) {
@@ -64,8 +71,16 @@ function validateRegisterForm({ fullName, email, role, password, confirmPassword
 
 const Register = () => {
   const navigate = useNavigate();
-  const { register, isAuthenticated } = useAuth();
+  const auth = useAuth();
   const toast = useToast();
+
+  const {
+    register,
+    isAuthenticated,
+    authLoading = false,
+    authError = "",
+    clearAuthError,
+  } = auth || {};
 
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -86,6 +101,9 @@ const Register = () => {
   const [formError, setFormError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
+  const isBusy = Boolean(submitting || authLoading);
+  const displayError = formError || authError;
+
   useEffect(() => {
     if (isAuthenticated) {
       navigate("/", { replace: true });
@@ -93,10 +111,10 @@ const Register = () => {
   }, [isAuthenticated, navigate]);
 
   const notifySuccess = (message) => {
-    if (typeof toast?.success === "function") {
-      toast.success(message);
-    } else if (typeof toast?.showToast === "function") {
+    if (typeof toast?.showToast === "function") {
       toast.showToast(message, "success");
+    } else if (typeof toast?.success === "function") {
+      toast.success(message);
     } else if (typeof toast?.addToast === "function") {
       toast.addToast(message, "success");
     }
@@ -111,8 +129,15 @@ const Register = () => {
     ...overrides,
   });
 
-  const handleFieldChange = (field, value) => {
+  const resetExternalErrors = () => {
     if (formError) setFormError("");
+    if (authError && typeof clearAuthError === "function") {
+      clearAuthError();
+    }
+  };
+
+  const handleFieldChange = (field, value) => {
+    resetExternalErrors();
 
     const nextValues = getCurrentValues({ [field]: value });
 
@@ -150,7 +175,7 @@ const Register = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (submitting) return;
+    if (isBusy) return;
 
     setTouched({
       fullName: true,
@@ -159,7 +184,7 @@ const Register = () => {
       password: true,
       confirmPassword: true,
     });
-    setFormError("");
+    resetExternalErrors();
 
     const validationErrors = validateRegisterForm(getCurrentValues());
     setErrors(validationErrors);
@@ -186,7 +211,8 @@ const Register = () => {
 
       if (result && result.ok === false) {
         setFormError(
-          result.error || "Unable to create account right now. Please try again."
+          result.error ||
+            "Unable to create account right now. Please try again."
         );
         setSubmitting(false);
         return;
@@ -210,6 +236,7 @@ const Register = () => {
     border: `1px solid ${hasError ? "#ef4444" : "#cbd5e1"}`,
     fontSize: "14px",
     width: "100%",
+    minWidth: 0,
     boxSizing: "border-box",
     outline: "none",
     backgroundColor: "#ffffff",
@@ -217,25 +244,31 @@ const Register = () => {
   });
 
   return (
-    <div
+    <main
       style={{
-        minHeight: "100vh",
+        minHeight: "100dvh",
+        width: "100%",
+        boxSizing: "border-box",
+        overflowX: "hidden",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        padding: "24px",
+        padding: "clamp(14px, 4vw, 28px)",
         backgroundColor: "#f8fafc",
       }}
     >
-      <div
+      <section
         className="dashboard-card"
+        aria-label="Create account form"
         style={{
           width: "100%",
           maxWidth: "440px",
-          padding: "28px",
+          minWidth: 0,
+          boxSizing: "border-box",
+          padding: "clamp(20px, 5vw, 28px)",
         }}
       >
-        <div style={{ marginBottom: "20px" }}>
+        <header style={{ marginBottom: "20px" }}>
           <div
             style={{
               fontSize: "12px",
@@ -248,15 +281,21 @@ const Register = () => {
           >
             WorkPulse Workspace
           </div>
-          <h1 style={{ fontSize: "24px", margin: 0, color: "#0f172a" }}>
+          <h1
+            style={{
+              fontSize: "clamp(20px, 5vw, 24px)",
+              margin: 0,
+              color: "#0f172a",
+            }}
+          >
             Create account
           </h1>
           <p className="dashboard-subtitle" style={{ marginTop: "6px" }}>
             Join your team workspace to manage projects and tasks.
           </p>
-        </div>
+        </header>
 
-        {formError && (
+        {displayError && (
           <div
             role="alert"
             style={{
@@ -266,19 +305,28 @@ const Register = () => {
               backgroundColor: "#fef2f2",
               color: "#b91c1c",
               fontSize: "13px",
+              lineHeight: 1.45,
               marginBottom: "16px",
+              overflowWrap: "anywhere",
             }}
           >
-            {formError}
+            {displayError}
           </div>
         )}
 
         <form
-          onSubmit={handleSubmit}
           noValidate
+          onSubmit={handleSubmit}
           style={{ display: "flex", flexDirection: "column", gap: "14px" }}
         >
-          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: "6px",
+              minWidth: 0,
+            }}
+          >
             <label
               htmlFor="register-name"
               style={{ fontSize: "13px", fontWeight: 600, color: "#0f172a" }}
@@ -293,7 +341,9 @@ const Register = () => {
               placeholder="Motiur Rahman"
               value={fullName}
               aria-invalid={Boolean(errors.fullName)}
-              aria-describedby={errors.fullName ? "register-name-error" : undefined}
+              aria-describedby={
+                errors.fullName ? "register-name-error" : undefined
+              }
               onChange={(e) => handleFieldChange("fullName", e.target.value)}
               onBlur={() => handleFieldBlur("fullName")}
               style={getInputStyle(Boolean(errors.fullName))}
@@ -309,7 +359,14 @@ const Register = () => {
             )}
           </div>
 
-          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: "6px",
+              minWidth: 0,
+            }}
+          >
             <label
               htmlFor="register-email"
               style={{ fontSize: "13px", fontWeight: 600, color: "#0f172a" }}
@@ -324,7 +381,9 @@ const Register = () => {
               placeholder="motiur@workpulse.dev"
               value={email}
               aria-invalid={Boolean(errors.email)}
-              aria-describedby={errors.email ? "register-email-error" : undefined}
+              aria-describedby={
+                errors.email ? "register-email-error" : undefined
+              }
               onChange={(e) => handleFieldChange("email", e.target.value)}
               onBlur={() => handleFieldBlur("email")}
               style={getInputStyle(Boolean(errors.email))}
@@ -340,7 +399,14 @@ const Register = () => {
             )}
           </div>
 
-          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: "6px",
+              minWidth: 0,
+            }}
+          >
             <label
               htmlFor="register-role"
               style={{ fontSize: "13px", fontWeight: 600, color: "#0f172a" }}
@@ -373,14 +439,27 @@ const Register = () => {
             )}
           </div>
 
-          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: "6px",
+              minWidth: 0,
+            }}
+          >
             <label
               htmlFor="register-password"
               style={{ fontSize: "13px", fontWeight: 600, color: "#0f172a" }}
             >
               Password
             </label>
-            <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
+            <div
+              style={{
+                position: "relative",
+                display: "flex",
+                alignItems: "center",
+              }}
+            >
               <input
                 id="register-password"
                 name="password"
@@ -463,14 +542,27 @@ const Register = () => {
             )}
           </div>
 
-          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: "6px",
+              minWidth: 0,
+            }}
+          >
             <label
               htmlFor="register-confirm"
               style={{ fontSize: "13px", fontWeight: 600, color: "#0f172a" }}
             >
               Confirm Password
             </label>
-            <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
+            <div
+              style={{
+                position: "relative",
+                display: "flex",
+                alignItems: "center",
+              }}
+            >
               <input
                 id="register-confirm"
                 name="confirmPassword"
@@ -480,9 +572,13 @@ const Register = () => {
                 value={confirmPassword}
                 aria-invalid={Boolean(errors.confirmPassword)}
                 aria-describedby={
-                  errors.confirmPassword ? "register-confirm-error" : undefined
+                  errors.confirmPassword
+                    ? "register-confirm-error"
+                    : undefined
                 }
-                onChange={(e) => handleFieldChange("confirmPassword", e.target.value)}
+                onChange={(e) =>
+                  handleFieldChange("confirmPassword", e.target.value)
+                }
                 onBlur={() => handleFieldBlur("confirmPassword")}
                 style={{
                   ...getInputStyle(Boolean(errors.confirmPassword)),
@@ -526,21 +622,23 @@ const Register = () => {
           <button
             type="submit"
             className="btn-primary"
-            disabled={submitting}
-            style={{ width: "100%", padding: "10px 14px", marginTop: "4px" }}
+            disabled={isBusy}
+            style={{ width: "100%", padding: "11px 14px", marginTop: "4px" }}
           >
-            {submitting ? "Creating account..." : "Create Account"}
+            {isBusy ? "Creating account..." : "Create Account"}
           </button>
         </form>
 
-        <div
+        <footer
           style={{
             marginTop: "20px",
             paddingTop: "16px",
             borderTop: "1px solid #e2e8f0",
             display: "flex",
+            flexWrap: "wrap",
             justifyContent: "space-between",
             alignItems: "center",
+            gap: "8px",
             fontSize: "13px",
             color: "#475569",
           }}
@@ -548,13 +646,17 @@ const Register = () => {
           <span>Already have an account?</span>
           <Link
             to="/login"
-            style={{ fontWeight: 600, color: "#2563eb", textDecoration: "none" }}
+            style={{
+              fontWeight: 600,
+              color: "#2563eb",
+              textDecoration: "none",
+            }}
           >
             Sign in
           </Link>
-        </div>
-      </div>
-    </div>
+        </footer>
+      </section>
+    </main>
   );
 };
 
