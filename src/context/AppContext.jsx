@@ -1,14 +1,112 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { projectService } from '../services/projectService';
-import { taskService } from '../services/taskService';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+import { projectService } from "../services/projectService";
+import { taskService } from "../services/taskService";
 
 const AppContext = createContext(null);
+
+const TEAM_STORAGE_KEY = "workpulse_team_members_v1";
+const SETTINGS_STORAGE_KEY = "workpulse_workspace_settings_v1";
+
+const DEFAULT_TEAM_MEMBERS = [
+  {
+    id: 1,
+    name: "Motiur Rahman",
+    email: "motiur@workpulse.dev",
+    role: "Frontend & Full-Stack Lead",
+    department: "Engineering",
+    status: "Active",
+    activeTasks: 4,
+  },
+  {
+    id: 2,
+    name: "Estiak Ahmed",
+    email: "estiak@workpulse.dev",
+    role: "UI/UX & Frontend Developer",
+    department: "Design & UI",
+    status: "Active",
+    activeTasks: 2,
+  },
+  {
+    id: 3,
+    name: "Nafis Chowdhury",
+    email: "nafis@workpulse.dev",
+    role: "QA & Documentation Specialist",
+    department: "Quality & Ops",
+    status: "On Leave",
+    activeTasks: 1,
+  },
+];
+
+const DEFAULT_WORKSPACE_SETTINGS = {
+  workspaceName: "WorkPulse Workspace",
+  workspaceSlug: "workpulse-core",
+  defaultPriority: "Medium",
+  emailNotifications: true,
+  deadlineReminders: true,
+  compactCards: false,
+};
+
+function normalizeErrorMessage(err, fallback = "Something went wrong.") {
+  if (!err) return fallback;
+  if (typeof err === "string") return err;
+  return err.message || fallback;
+}
+
+function loadTeamMembers() {
+  try {
+    const raw = localStorage.getItem(TEAM_STORAGE_KEY);
+    if (!raw) return DEFAULT_TEAM_MEMBERS;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : DEFAULT_TEAM_MEMBERS;
+  } catch {
+    return DEFAULT_TEAM_MEMBERS;
+  }
+}
+
+function loadWorkspaceSettings() {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return DEFAULT_WORKSPACE_SETTINGS;
+    return { ...DEFAULT_WORKSPACE_SETTINGS, ...JSON.parse(raw) };
+  } catch {
+    return DEFAULT_WORKSPACE_SETTINGS;
+  }
+}
 
 export function AppProvider({ children }) {
   const [projects, setProjects] = useState([]);
   const [tasks, setTasks] = useState([]);
+  const [teamMembers, setTeamMembers] = useState(loadTeamMembers);
+  const [workspaceSettings, setWorkspaceSettings] = useState(loadWorkspaceSettings);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(TEAM_STORAGE_KEY, JSON.stringify(teamMembers));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [teamMembers]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(workspaceSettings));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [workspaceSettings]);
+
+  const clearError = useCallback(() => {
+    setError(null);
+  }, []);
 
   const refreshAll = useCallback(async () => {
     setLoading(true);
@@ -18,10 +116,10 @@ export function AppProvider({ children }) {
         projectService.getProjects(),
         taskService.getTasks(),
       ]);
-      setProjects(projList);
-      setTasks(taskList);
+      setProjects(Array.isArray(projList) ? projList : []);
+      setTasks(Array.isArray(taskList) ? taskList : []);
     } catch (err) {
-      setError(err.message);
+      setError(normalizeErrorMessage(err, "Failed to load workspace data."));
     } finally {
       setLoading(false);
     }
@@ -31,77 +129,208 @@ export function AppProvider({ children }) {
     refreshAll();
   }, [refreshAll]);
 
-  async function addProject(data) {
+  const addProject = useCallback(async (data) => {
     setError(null);
-    const created = await projectService.createProject(data);
-    setProjects((prev) => [created, ...prev]);
-    return created;
-  }
+    try {
+      const created = await projectService.createProject(data);
+      if (created) {
+        setProjects((prev) => [created, ...prev]);
+      }
+      return created;
+    } catch (err) {
+      const message = normalizeErrorMessage(err, "Failed to create project.");
+      setError(message);
+      throw new Error(message);
+    }
+  }, []);
 
-  async function editProject(id, updates) {
+  const editProject = useCallback(async (id, updates) => {
     setError(null);
-    const updated = await projectService.updateProject(id, updates);
-    setProjects((prev) => prev.map((p) => (p.id === id ? updated : p)));
-    return updated;
-  }
+    try {
+      const updated = await projectService.updateProject(id, updates);
+      setProjects((prev) =>
+        prev.map((p) => (p.id === id ? { ...p, ...updated } : p))
+      );
+      return updated;
+    } catch (err) {
+      const message = normalizeErrorMessage(err, "Failed to update project.");
+      setError(message);
+      throw new Error(message);
+    }
+  }, []);
 
-  async function removeProject(id) {
+  const removeProject = useCallback(async (id) => {
     setError(null);
-    await projectService.deleteProject(id);
-    setProjects((prev) => prev.filter((p) => p.id !== id));
-  }
+    try {
+      await projectService.deleteProject(id);
+      setProjects((prev) => prev.filter((p) => p.id !== id));
+    } catch (err) {
+      const message = normalizeErrorMessage(err, "Failed to delete project.");
+      setError(message);
+      throw new Error(message);
+    }
+  }, []);
 
-  async function addTask(data) {
+  const addTask = useCallback(async (data) => {
     setError(null);
-    const created = await taskService.createTask(data);
-    setTasks((prev) => [created, ...prev]);
-    return created;
-  }
+    try {
+      const created = await taskService.createTask(data);
+      if (created) {
+        setTasks((prev) => [created, ...prev]);
+      }
+      return created;
+    } catch (err) {
+      const message = normalizeErrorMessage(err, "Failed to create task.");
+      setError(message);
+      throw new Error(message);
+    }
+  }, []);
 
-  async function editTask(id, updates) {
+  const editTask = useCallback(async (id, updates) => {
     setError(null);
-    const updated = await taskService.updateTask(id, updates);
-    setTasks((prev) => prev.map((t) => (t.id === id ? updated : t)));
-    return updated;
-  }
+    try {
+      const updated = await taskService.updateTask(id, updates);
+      setTasks((prev) =>
+        prev.map((t) => (t.id === id ? { ...t, ...updated } : t))
+      );
+      return updated;
+    } catch (err) {
+      const message = normalizeErrorMessage(err, "Failed to update task.");
+      setError(message);
+      throw new Error(message);
+    }
+  }, []);
 
-  async function changeTaskStatus(id, status) {
+  const changeTaskStatus = useCallback(async (id, status) => {
     setError(null);
-    const updated = await taskService.updateTaskStatus(id, status);
-    setTasks((prev) => prev.map((t) => (t.id === id ? updated : t)));
-    return updated;
-  }
+    try {
+      const updated = await taskService.updateTaskStatus(id, status);
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === id ? { ...t, ...updated, status: updated?.status ?? status } : t
+        )
+      );
+      return updated;
+    } catch (err) {
+      const message = normalizeErrorMessage(err, "Failed to update task status.");
+      setError(message);
+      throw new Error(message);
+    }
+  }, []);
 
-  async function removeTask(id) {
+  const removeTask = useCallback(async (id) => {
     setError(null);
-    await taskService.deleteTask(id);
-    setTasks((prev) => prev.filter((t) => t.id !== id));
-  }
+    try {
+      await taskService.deleteTask(id);
+      setTasks((prev) => prev.filter((t) => t.id !== id));
+    } catch (err) {
+      const message = normalizeErrorMessage(err, "Failed to delete task.");
+      setError(message);
+      throw new Error(message);
+    }
+  }, []);
 
-  return (
-    <AppContext.Provider
-      value={{
-        projects,
-        tasks,
-        loading,
-        error,
-        refreshAll,
-        addProject,
-        editProject,
-        removeProject,
-        addTask,
-        editTask,
-        changeTaskStatus,
-        removeTask,
-      }}
-    >
-      {children}
-    </AppContext.Provider>
+  const addTeamMember = useCallback(async (memberData) => {
+    const newMember = {
+      id: Date.now(),
+      name: memberData.name.trim(),
+      email: memberData.email.trim(),
+      role: memberData.role?.trim() || "Member",
+      department: memberData.department?.trim() || "General",
+      status: memberData.status === "On Leave" ? "On Leave" : "Active",
+      activeTasks: Number(memberData.activeTasks ?? 0),
+    };
+    setTeamMembers((prev) => [...prev, newMember]);
+    return newMember;
+  }, []);
+
+  const toggleTeamMemberStatus = useCallback(async (id) => {
+    setTeamMembers((prev) =>
+      prev.map((member) => {
+        if (member.id !== id) return member;
+        return {
+          ...member,
+          status: member.status === "Active" ? "On Leave" : "Active",
+        };
+      })
+    );
+  }, []);
+
+  const removeTeamMember = useCallback(async (id) => {
+    setTeamMembers((prev) => prev.filter((member) => member.id !== id));
+  }, []);
+
+  const updateWorkspaceSettings = useCallback(async (nextSettings) => {
+    setWorkspaceSettings((prev) => ({
+      ...DEFAULT_WORKSPACE_SETTINGS,
+      ...prev,
+      ...(nextSettings || {}),
+    }));
+  }, []);
+
+  const resetWorkspaceSettings = useCallback(async () => {
+    setWorkspaceSettings(DEFAULT_WORKSPACE_SETTINGS);
+    try {
+      localStorage.removeItem(SETTINGS_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const value = useMemo(
+    () => ({
+      projects,
+      tasks,
+      teamMembers,
+      workspaceSettings,
+      loading,
+      error,
+      refreshAll,
+      clearError,
+      addProject,
+      editProject,
+      removeProject,
+      addTask,
+      editTask,
+      changeTaskStatus,
+      removeTask,
+      addTeamMember,
+      toggleTeamMemberStatus,
+      removeTeamMember,
+      updateWorkspaceSettings,
+      resetWorkspaceSettings,
+    }),
+    [
+      projects,
+      tasks,
+      teamMembers,
+      workspaceSettings,
+      loading,
+      error,
+      refreshAll,
+      clearError,
+      addProject,
+      editProject,
+      removeProject,
+      addTask,
+      editTask,
+      changeTaskStatus,
+      removeTask,
+      addTeamMember,
+      toggleTeamMemberStatus,
+      removeTeamMember,
+      updateWorkspaceSettings,
+      resetWorkspaceSettings,
+    ]
   );
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }
 
 export function useApp() {
   const ctx = useContext(AppContext);
-  if (!ctx) throw new Error('useApp must be used inside AppProvider');
+  if (!ctx) {
+    throw new Error("useApp must be used inside AppProvider");
+  }
   return ctx;
 }

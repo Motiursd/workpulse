@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useState } from "react";
 import "../styles/dashboard.css";
-import { projectService } from "../services/projectService";
+import { useApp } from "../context/AppContext";
+import { useToast } from "../context/ToastContext";
 import ConfirmDialog from "../components/ConfirmDialog";
 
 const emptyForm = {
@@ -13,12 +14,22 @@ const emptyForm = {
 };
 
 const Projects = () => {
-  const [projects, setProjects] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const {
+    projects,
+    loading,
+    error,
+    refreshAll,
+    clearError,
+    addProject,
+    editProject,
+    removeProject,
+  } = useApp();
+  const { showToast } = useToast();
+
   const [submitting, setSubmitting] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
   const [pendingDeleteProject, setPendingDeleteProject] = useState(null);
-  const [error, setError] = useState(null);
+  const [localError, setLocalError] = useState(null);
 
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
@@ -26,32 +37,19 @@ const Projects = () => {
   const [editingId, setEditingId] = useState(null);
   const [formData, setFormData] = useState(emptyForm);
 
-  const loadProjects = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await projectService.getProjects();
-      setProjects(Array.isArray(data) ? data : []);
-    } catch (err) {
-      setError(err?.message || "Failed to load projects.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadProjects();
-  }, [loadProjects]);
+  const displayError = localError || error;
 
   const handleOpenCreate = () => {
-    setError(null);
+    setLocalError(null);
+    clearError();
     setEditingId(null);
     setFormData(emptyForm);
     setShowForm(true);
   };
 
   const handleOpenEdit = (project) => {
-    setError(null);
+    setLocalError(null);
+    clearError();
     setEditingId(project.id);
     setFormData({
       name: project.name || project.title || "",
@@ -73,18 +71,21 @@ const Projects = () => {
     const target = pendingDeleteProject;
     if (!target || deletingId !== null) return;
 
-    setError(null);
+    setLocalError(null);
+    clearError();
     setDeletingId(target.id);
     try {
-      await projectService.deleteProject(target.id);
-      setProjects((prev) => prev.filter((item) => item.id !== target.id));
+      await removeProject(target.id);
       if (editingId === target.id) {
         setShowForm(false);
         setEditingId(null);
       }
       setPendingDeleteProject(null);
+      showToast("Project deleted.", "info");
     } catch (err) {
-      setError(err?.message || "Failed to delete project.");
+      const msg = err?.message || "Failed to delete project.";
+      setLocalError(msg);
+      showToast(msg, "error");
     } finally {
       setDeletingId(null);
     }
@@ -110,36 +111,32 @@ const Projects = () => {
     };
 
     setSubmitting(true);
-    setError(null);
+    setLocalError(null);
+    clearError();
 
     try {
       if (editingId !== null) {
-        const updatedProject = await projectService.updateProject(editingId, payload);
-        setProjects((prev) =>
-          prev.map((item) =>
-            item.id === editingId ? { ...item, ...payload, ...updatedProject } : item
-          )
-        );
+        await editProject(editingId, payload);
+        showToast("Project updated.", "info");
       } else {
-        const createdProject = await projectService.createProject(payload);
-        const nextItem =
-          createdProject && typeof createdProject === "object" && createdProject.id !== undefined
-            ? { ...payload, ...createdProject }
-            : { id: Date.now(), ...payload };
-        setProjects((prev) => [nextItem, ...prev]);
+        await addProject(payload);
+        showToast("Project created.", "info");
       }
 
       setShowForm(false);
       setEditingId(null);
       setFormData(emptyForm);
     } catch (err) {
-      setError(err?.message || "Failed to save project.");
+      const msg = err?.message || "Failed to save project.";
+      setLocalError(msg);
+      showToast(msg, "error");
     } finally {
       setSubmitting(false);
     }
   };
 
-  const filteredProjects = projects.filter((project) => {
+  const safeProjects = Array.isArray(projects) ? projects : [];
+  const filteredProjects = safeProjects.filter((project) => {
     if (!project) return false;
     const q = searchTerm.trim().toLowerCase();
     const matchesSearch =
@@ -170,7 +167,7 @@ const Projects = () => {
         </div>
       </div>
 
-      {error && (
+      {displayError && (
         <div
           className="dashboard-card"
           style={{
@@ -185,8 +182,15 @@ const Projects = () => {
             flexWrap: "wrap",
           }}
         >
-          <span>{error}</span>
-          <button type="button" className="btn-secondary" onClick={loadProjects}>
+          <span>{displayError}</span>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => {
+              setLocalError(null);
+              refreshAll();
+            }}
+          >
             Retry
           </button>
         </div>
@@ -335,7 +339,7 @@ const Projects = () => {
         </div>
 
         <div className="project-list">
-          {loading ? (
+          {loading && safeProjects.length === 0 ? (
             <p className="dashboard-subtitle">Loading projects...</p>
           ) : filteredProjects.length === 0 ? (
             <p className="dashboard-subtitle">No matching projects found.</p>

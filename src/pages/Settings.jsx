@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
-
-const STORAGE_KEY = "workpulse_workspace_settings_v1";
+import { useApp } from "../context/AppContext";
+import { useToast } from "../context/ToastContext";
 
 const DEFAULT_SETTINGS = {
   workspaceName: "WorkPulse Workspace",
@@ -11,90 +11,90 @@ const DEFAULT_SETTINGS = {
   compactCards: false,
 };
 
-function loadInitialSettings() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_SETTINGS;
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
-  } catch {
-    return DEFAULT_SETTINGS;
-  }
-}
-
 function Settings() {
-  const initial = loadInitialSettings();
+  const {
+    workspaceSettings,
+    updateWorkspaceSettings,
+    resetWorkspaceSettings,
+  } = useApp();
+  const { showToast } = useToast();
 
-  const [workspaceName, setWorkspaceName] = useState(initial.workspaceName);
-  const [workspaceSlug, setWorkspaceSlug] = useState(initial.workspaceSlug);
-  const [defaultPriority, setDefaultPriority] = useState(initial.defaultPriority);
+  const mergedInitial = { ...DEFAULT_SETTINGS, ...(workspaceSettings || {}) };
+
+  const [workspaceName, setWorkspaceName] = useState(mergedInitial.workspaceName);
+  const [workspaceSlug, setWorkspaceSlug] = useState(mergedInitial.workspaceSlug);
+  const [defaultPriority, setDefaultPriority] = useState(mergedInitial.defaultPriority);
   const [emailNotifications, setEmailNotifications] = useState(
-    initial.emailNotifications
+    mergedInitial.emailNotifications
   );
   const [deadlineReminders, setDeadlineReminders] = useState(
-    initial.deadlineReminders
+    mergedInitial.deadlineReminders
   );
-  const [compactCards, setCompactCards] = useState(initial.compactCards);
+  const [compactCards, setCompactCards] = useState(mergedInitial.compactCards);
   const [savedNotice, setSavedNotice] = useState("");
 
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({
-          workspaceName,
-          workspaceSlug,
-          defaultPriority,
-          emailNotifications,
-          deadlineReminders,
-          compactCards,
-        })
-      );
-    } catch {
-      // Ignore storage quota or privacy mode errors
-    }
-  }, [
-    workspaceName,
-    workspaceSlug,
+    if (!workspaceSettings) return;
+    setWorkspaceName(workspaceSettings.workspaceName ?? DEFAULT_SETTINGS.workspaceName);
+    setWorkspaceSlug(workspaceSettings.workspaceSlug ?? DEFAULT_SETTINGS.workspaceSlug);
+    setDefaultPriority(workspaceSettings.defaultPriority ?? DEFAULT_SETTINGS.defaultPriority);
+    setEmailNotifications(
+      workspaceSettings.emailNotifications ?? DEFAULT_SETTINGS.emailNotifications
+    );
+    setDeadlineReminders(
+      workspaceSettings.deadlineReminders ?? DEFAULT_SETTINGS.deadlineReminders
+    );
+    setCompactCards(workspaceSettings.compactCards ?? DEFAULT_SETTINGS.compactCards);
+  }, [workspaceSettings]);
+
+  const buildPayload = () => ({
+    workspaceName: workspaceName.trim() || DEFAULT_SETTINGS.workspaceName,
+    workspaceSlug: workspaceSlug.trim() || DEFAULT_SETTINGS.workspaceSlug,
     defaultPriority,
     emailNotifications,
     deadlineReminders,
     compactCards,
-  ]);
+  });
 
-  const handleSave = (e) => {
+  const handleSave = async (e) => {
     e.preventDefault();
+    const nextPayload = buildPayload();
+
     try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({
-          workspaceName,
-          workspaceSlug,
-          defaultPriority,
-          emailNotifications,
-          deadlineReminders,
-          compactCards,
-        })
-      );
-      setSavedNotice("Workspace settings saved to browser storage.");
-    } catch {
-      setSavedNotice("Settings updated in current session.");
+      if (typeof updateWorkspaceSettings === "function") {
+        await updateWorkspaceSettings(nextPayload);
+      }
+      setSavedNotice("Workspace settings synced to global state.");
+      showToast("Workspace settings saved.", "info");
+    } catch (err) {
+      const msg = err?.message || "Failed to update settings.";
+      setSavedNotice(msg);
+      showToast(msg, "error");
     }
     setTimeout(() => setSavedNotice(""), 3000);
   };
 
-  const handleReset = () => {
+  const handleReset = async () => {
     setWorkspaceName(DEFAULT_SETTINGS.workspaceName);
     setWorkspaceSlug(DEFAULT_SETTINGS.workspaceSlug);
     setDefaultPriority(DEFAULT_SETTINGS.defaultPriority);
     setEmailNotifications(DEFAULT_SETTINGS.emailNotifications);
     setDeadlineReminders(DEFAULT_SETTINGS.deadlineReminders);
     setCompactCards(DEFAULT_SETTINGS.compactCards);
+
     try {
-      localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // Ignore storage errors
+      if (typeof resetWorkspaceSettings === "function") {
+        await resetWorkspaceSettings();
+      } else if (typeof updateWorkspaceSettings === "function") {
+        await updateWorkspaceSettings(DEFAULT_SETTINGS);
+      }
+      setSavedNotice("Reset to default workspace settings.");
+      showToast("Reset to default settings.", "info");
+    } catch (err) {
+      const msg = err?.message || "Failed to reset settings.";
+      setSavedNotice(msg);
+      showToast(msg, "error");
     }
-    setSavedNotice("Reset to default workspace settings.");
     setTimeout(() => setSavedNotice(""), 3000);
   };
 
