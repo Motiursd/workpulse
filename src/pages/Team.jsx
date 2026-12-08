@@ -1,60 +1,8 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import "../styles/dashboard.css";
+import { useApp } from "../context/AppContext";
+import { useToast } from "../context/ToastContext";
 import ConfirmDialog from "../components/ConfirmDialog";
-
-const TEAM_STORAGE_KEY = "workpulse_team_members_v1";
-const SETTINGS_STORAGE_KEY = "workpulse_workspace_settings_v1";
-
-const initialMembers = [
-  {
-    id: 1,
-    name: "Motiur Rahman",
-    email: "motiur@workpulse.dev",
-    role: "Frontend & Full-Stack Lead",
-    department: "Engineering",
-    status: "Active",
-    activeTasks: 4,
-  },
-  {
-    id: 2,
-    name: "Estiak Ahmed",
-    email: "estiak@workpulse.dev",
-    role: "UI/UX & Frontend Developer",
-    department: "Design & UI",
-    status: "Active",
-    activeTasks: 2,
-  },
-  {
-    id: 3,
-    name: "Nafis Chowdhury",
-    email: "nafis@workpulse.dev",
-    role: "QA & Documentation Specialist",
-    department: "Quality & Ops",
-    status: "On Leave",
-    activeTasks: 1,
-  },
-];
-
-function getCompactCardsPref() {
-  try {
-    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return false;
-    return Boolean(JSON.parse(raw)?.compactCards);
-  } catch {
-    return false;
-  }
-}
-
-function loadInitialMembers() {
-  try {
-    const raw = localStorage.getItem(TEAM_STORAGE_KEY);
-    if (!raw) return initialMembers;
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : initialMembers;
-  } catch {
-    return initialMembers;
-  }
-}
 
 const emptyMemberForm = {
   name: "",
@@ -65,9 +13,18 @@ const emptyMemberForm = {
 };
 
 const Team = () => {
-  const compactCards = getCompactCardsPref();
+  const {
+    teamMembers,
+    workspaceSettings,
+    addTeamMember,
+    toggleTeamMemberStatus,
+    removeTeamMember,
+  } = useApp();
+  const { showToast } = useToast();
 
-  const [members, setMembers] = useState(loadInitialMembers);
+  const members = Array.isArray(teamMembers) ? teamMembers : [];
+  const compactCards = Boolean(workspaceSettings?.compactCards);
+
   const [searchTerm, setSearchTerm] = useState("");
   const [roleFilter, setRoleFilter] = useState("All");
   const [statusFilter, setStatusFilter] = useState("All");
@@ -75,20 +32,11 @@ const Team = () => {
   const [pendingRemoveMember, setPendingRemoveMember] = useState(null);
   const [formData, setFormData] = useState(emptyMemberForm);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(TEAM_STORAGE_KEY, JSON.stringify(members));
-    } catch {
-      // Ignore storage errors
-    }
-  }, [members]);
-
-  const handleAddMember = (e) => {
+  const handleAddMember = async (e) => {
     e.preventDefault();
     if (!formData.name.trim() || !formData.email.trim()) return;
 
-    const newMember = {
-      id: Date.now(),
+    const payload = {
       name: formData.name.trim(),
       email: formData.email.trim(),
       role: formData.role.trim() || "Member",
@@ -97,21 +45,29 @@ const Team = () => {
       activeTasks: 0,
     };
 
-    setMembers((prev) => [...prev, newMember]);
-    setFormData(emptyMemberForm);
-    setShowForm(false);
+    try {
+      if (typeof addTeamMember === "function") {
+        await addTeamMember(payload);
+      }
+      setFormData(emptyMemberForm);
+      setShowForm(false);
+      showToast(`${payload.name} added to team.`, "info");
+    } catch (err) {
+      showToast(err?.message || "Failed to add team member.", "error");
+    }
   };
 
-  const handleToggleStatus = (id) => {
-    setMembers((prev) =>
-      prev.map((member) => {
-        if (member.id !== id) return member;
-        return {
-          ...member,
-          status: member.status === "Active" ? "On Leave" : "Active",
-        };
-      })
-    );
+  const handleToggleStatus = async (member) => {
+    if (!member) return;
+    const nextStatus = member.status === "Active" ? "On Leave" : "Active";
+    try {
+      if (typeof toggleTeamMemberStatus === "function") {
+        await toggleTeamMemberStatus(member.id);
+      }
+      showToast(`${member.name} is now ${nextStatus}.`, "info");
+    } catch (err) {
+      showToast(err?.message || "Failed to update status.", "error");
+    }
   };
 
   const requestRemoveMember = (member) => {
@@ -119,11 +75,19 @@ const Team = () => {
     setPendingRemoveMember(member);
   };
 
-  const handleConfirmRemoveMember = () => {
+  const handleConfirmRemoveMember = async () => {
     if (!pendingRemoveMember) return;
-    const targetId = pendingRemoveMember.id;
-    setMembers((prev) => prev.filter((item) => item.id !== targetId));
-    setPendingRemoveMember(null);
+    const target = pendingRemoveMember;
+
+    try {
+      if (typeof removeTeamMember === "function") {
+        await removeTeamMember(target.id);
+      }
+      setPendingRemoveMember(null);
+      showToast(`${target.name || "Member"} removed from team.`, "info");
+    } catch (err) {
+      showToast(err?.message || "Failed to remove member.", "error");
+    }
   };
 
   const handleResetFilters = () => {
@@ -394,7 +358,7 @@ const Team = () => {
                     <button
                       type="button"
                       className="btn-secondary"
-                      onClick={() => handleToggleStatus(member.id)}
+                      onClick={() => handleToggleStatus(member)}
                     >
                       Toggle Status
                     </button>

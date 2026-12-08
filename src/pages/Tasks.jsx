@@ -1,49 +1,11 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import "../styles/dashboard.css";
+import { useApp } from "../context/AppContext";
+import { useToast } from "../context/ToastContext";
 import TaskFilterBar from "../components/TaskFilterBar";
 import ConfirmDialog from "../components/ConfirmDialog";
 
-const TASKS_STORAGE_KEY = "workpulse_tasks_v1";
 const SETTINGS_STORAGE_KEY = "workpulse_workspace_settings_v1";
-
-const initialTasks = [
-  {
-    id: 1,
-    title: "Design responsive sidebar & top navbar",
-    project: "Website Development",
-    assignee: "Motiur Rahman",
-    priority: "High",
-    status: "Completed",
-    dueDate: "2026-12-06",
-  },
-  {
-    id: 2,
-    title: "Implement project CRUD & filter state",
-    project: "Website Development",
-    assignee: "Motiur Rahman",
-    priority: "High",
-    status: "In Progress",
-    dueDate: "2026-12-10",
-  },
-  {
-    id: 3,
-    title: "Create wireframes for mobile task cards",
-    project: "Mobile App Design",
-    assignee: "Estiak Ahmed",
-    priority: "Medium",
-    status: "Todo",
-    dueDate: "2026-12-14",
-  },
-  {
-    id: 4,
-    title: "Define schema for projects and tasks",
-    project: "Database Management",
-    assignee: "Motiur Rahman",
-    priority: "Low",
-    status: "Completed",
-    dueDate: "2026-12-01",
-  },
-];
 
 function getWorkspacePrefs() {
   try {
@@ -58,17 +20,6 @@ function getWorkspacePrefs() {
     };
   } catch {
     return { defaultPriority: "Medium", compactCards: false };
-  }
-}
-
-function loadInitialTasks() {
-  try {
-    const raw = localStorage.getItem(TASKS_STORAGE_KEY);
-    if (!raw) return initialTasks;
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : initialTasks;
-  } catch {
-    return initialTasks;
   }
 }
 
@@ -107,27 +58,37 @@ function matchesStatusFilter(taskStatus, filterValue) {
 
 const Tasks = () => {
   const prefs = getWorkspacePrefs();
+  const {
+    tasks,
+    loading,
+    error,
+    refreshAll,
+    clearError,
+    addTask,
+    changeTaskStatus,
+    removeTask,
+  } = useApp();
+  const { showToast } = useToast();
 
-  const [tasks, setTasks] = useState(loadInitialTasks);
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [priorityFilter, setPriorityFilter] = useState("all");
   const [sortBy, setSortBy] = useState("newest");
   const [showForm, setShowForm] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [deletingId, setDeletingId] = useState(null);
   const [pendingDeleteTask, setPendingDeleteTask] = useState(null);
+  const [localError, setLocalError] = useState(null);
   const [formData, setFormData] = useState(() =>
     buildEmptyTaskForm(prefs.defaultPriority)
   );
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(TASKS_STORAGE_KEY, JSON.stringify(tasks));
-    } catch {
-      // Ignore storage quota or privacy mode errors
-    }
-  }, [tasks]);
+  const safeTasks = Array.isArray(tasks) ? tasks : [];
+  const displayError = localError || error;
 
   const handleToggleForm = () => {
+    setLocalError(null);
+    clearError();
     setShowForm((prev) => {
       const next = !prev;
       if (next) {
@@ -138,44 +99,77 @@ const Tasks = () => {
     });
   };
 
-  const handleCreateTask = (e) => {
+  const handleCreateTask = async (e) => {
     e.preventDefault();
-    if (!formData.title.trim()) return;
+    if (!formData.title.trim() || submitting) return;
 
-    const newTask = {
-      id: Date.now(),
+    const payload = {
       ...formData,
       title: formData.title.trim(),
       project: formData.project.trim() || "General",
       assignee: formData.assignee.trim() || "Unassigned",
     };
 
-    setTasks((prev) => [newTask, ...prev]);
-    setFormData(buildEmptyTaskForm(getWorkspacePrefs().defaultPriority));
-    setShowForm(false);
+    setSubmitting(true);
+    setLocalError(null);
+    clearError();
+
+    try {
+      await addTask(payload);
+      setFormData(buildEmptyTaskForm(getWorkspacePrefs().defaultPriority));
+      setShowForm(false);
+      showToast("Task created.", "info");
+    } catch (err) {
+      const msg = err?.message || "Failed to create task.";
+      setLocalError(msg);
+      showToast(msg, "error");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleCycleStatus = (id) => {
-    setTasks((prev) =>
-      prev.map((task) => {
-        if (task.id !== id) return task;
-        const currentIndex = statusOrder.indexOf(task.status);
-        const nextStatus = statusOrder[(currentIndex + 1) % statusOrder.length];
-        return { ...task, status: nextStatus };
-      })
-    );
+  const handleCycleStatus = async (task) => {
+    if (!task) return;
+    const currentIndex = statusOrder.indexOf(task.status);
+    const nextStatus = statusOrder[(currentIndex + 1) % statusOrder.length];
+
+    setLocalError(null);
+    clearError();
+
+    try {
+      await changeTaskStatus(task.id, nextStatus);
+      showToast(`Status updated to ${nextStatus}.`, "info");
+    } catch (err) {
+      const msg = err?.message || "Failed to update task status.";
+      setLocalError(msg);
+      showToast(msg, "error");
+    }
   };
 
   const requestDeleteTask = (task) => {
-    if (!task) return;
+    if (!task || deletingId !== null) return;
     setPendingDeleteTask(task);
   };
 
-  const handleConfirmDeleteTask = () => {
-    if (!pendingDeleteTask) return;
-    const targetId = pendingDeleteTask.id;
-    setTasks((prev) => prev.filter((item) => item.id !== targetId));
-    setPendingDeleteTask(null);
+  const handleConfirmDeleteTask = async () => {
+    const target = pendingDeleteTask;
+    if (!target || deletingId !== null) return;
+
+    setLocalError(null);
+    clearError();
+    setDeletingId(target.id);
+
+    try {
+      await removeTask(target.id);
+      setPendingDeleteTask(null);
+      showToast("Task deleted.", "info");
+    } catch (err) {
+      const msg = err?.message || "Failed to delete task.";
+      setLocalError(msg);
+      showToast(msg, "error");
+    } finally {
+      setDeletingId(null);
+    }
   };
 
   const handleResetFilters = () => {
@@ -189,7 +183,8 @@ const Tasks = () => {
     const q = searchTerm.trim().toLowerCase();
     const pFilter = String(priorityFilter || "all").toLowerCase();
 
-    const list = tasks.filter((task) => {
+    const list = safeTasks.filter((task) => {
+      if (!task) return false;
       const matchesSearch =
         !q ||
         (task.title || "").toLowerCase().includes(q) ||
@@ -219,18 +214,20 @@ const Tasks = () => {
     }
 
     return list;
-  }, [tasks, searchTerm, statusFilter, priorityFilter, sortBy]);
+  }, [safeTasks, searchTerm, statusFilter, priorityFilter, sortBy]);
 
-  const stats = {
-    total: tasks.length,
-    todo: tasks.filter((t) => String(t.status).toLowerCase() === "todo").length,
-    inProgress: tasks.filter(
-      (t) => String(t.status).toLowerCase() === "in progress"
-    ).length,
-    completed: tasks.filter(
-      (t) => String(t.status).toLowerCase() === "completed"
-    ).length,
-  };
+  const stats = useMemo(() => {
+    return {
+      total: safeTasks.length,
+      todo: safeTasks.filter((t) => String(t.status).toLowerCase() === "todo").length,
+      inProgress: safeTasks.filter(
+        (t) => String(t.status).toLowerCase() === "in progress"
+      ).length,
+      completed: safeTasks.filter(
+        (t) => String(t.status).toLowerCase() === "completed"
+      ).length,
+    };
+  }, [safeTasks]);
 
   const getStatusBadgeClass = (status) => {
     if (status === "Completed") return "status-completed";
@@ -258,6 +255,35 @@ const Tasks = () => {
         </div>
       </div>
 
+      {displayError && (
+        <div
+          className="dashboard-card"
+          style={{
+            marginBottom: "16px",
+            border: "1px solid #fecaca",
+            backgroundColor: "#fef2f2",
+            color: "#b91c1c",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: "12px",
+            flexWrap: "wrap",
+          }}
+        >
+          <span>{displayError}</span>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => {
+              setLocalError(null);
+              refreshAll();
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       <div
         style={{
           display: "grid",
@@ -278,7 +304,7 @@ const Tasks = () => {
               marginTop: "4px",
             }}
           >
-            {stats.total}
+            {loading && safeTasks.length === 0 ? "..." : stats.total}
           </div>
         </div>
         <div className="dashboard-card" style={{ padding: "14px 16px" }}>
@@ -293,7 +319,7 @@ const Tasks = () => {
               marginTop: "4px",
             }}
           >
-            {stats.todo}
+            {loading && safeTasks.length === 0 ? "..." : stats.todo}
           </div>
         </div>
         <div className="dashboard-card" style={{ padding: "14px 16px" }}>
@@ -308,7 +334,7 @@ const Tasks = () => {
               marginTop: "4px",
             }}
           >
-            {stats.inProgress}
+            {loading && safeTasks.length === 0 ? "..." : stats.inProgress}
           </div>
         </div>
         <div className="dashboard-card" style={{ padding: "14px 16px" }}>
@@ -323,7 +349,7 @@ const Tasks = () => {
               marginTop: "4px",
             }}
           >
-            {stats.completed}
+            {loading && safeTasks.length === 0 ? "..." : stats.completed}
           </div>
         </div>
       </div>
@@ -418,8 +444,8 @@ const Tasks = () => {
                 gap: "10px",
               }}
             >
-              <button type="submit" className="btn-primary">
-                Save Task
+              <button type="submit" className="btn-primary" disabled={submitting}>
+                {submitting ? "Saving..." : "Save Task"}
               </button>
             </div>
           </form>
@@ -443,14 +469,16 @@ const Tasks = () => {
           className="project-list"
           style={{ gap: prefs.compactCards ? "8px" : "12px" }}
         >
-          {filteredTasks.length === 0 ? (
+          {loading && safeTasks.length === 0 ? (
+            <p className="dashboard-subtitle">Loading tasks...</p>
+          ) : filteredTasks.length === 0 ? (
             <p className="dashboard-subtitle">No tasks match the current filters.</p>
           ) : (
-            filteredTasks.map((task) => {
+            filteredTasks.map((task, idx) => {
               const pStyle = PRIORITY_STYLES[task.priority] || PRIORITY_STYLES.Medium;
               return (
                 <div
-                  key={task.id}
+                  key={task.id ?? idx}
                   className="project-item"
                   style={prefs.compactCards ? { padding: "10px 14px" } : undefined}
                 >
@@ -498,7 +526,8 @@ const Tasks = () => {
                     <button
                       type="button"
                       className="btn-secondary"
-                      onClick={() => handleCycleStatus(task.id)}
+                      disabled={deletingId === task.id}
+                      onClick={() => handleCycleStatus(task)}
                     >
                       Next Status
                     </button>
@@ -506,10 +535,11 @@ const Tasks = () => {
                     <button
                       type="button"
                       className="btn-secondary"
+                      disabled={deletingId === task.id}
                       onClick={() => requestDeleteTask(task)}
                       style={{ color: "#dc2626", borderColor: "#fecaca" }}
                     >
-                      Delete
+                      {deletingId === task.id ? "Deleting..." : "Delete"}
                     </button>
                   </div>
                 </div>
@@ -526,8 +556,11 @@ const Tasks = () => {
         confirmLabel="Delete"
         cancelLabel="Cancel"
         danger={true}
+        loading={deletingId !== null}
         onConfirm={handleConfirmDeleteTask}
-        onCancel={() => setPendingDeleteTask(null)}
+        onCancel={() => {
+          if (deletingId === null) setPendingDeleteTask(null);
+        }}
       />
     </div>
   );

@@ -1,80 +1,105 @@
-import { createContext, useContext, useState } from 'react';
-import { authService } from '../services/authService';
-import { hasPermission, ROLES } from '../utils/permissions';
+import React, { createContext, useCallback, useContext, useMemo, useState } from "react";
+import { authService } from "../services/authService";
+import { hasPermission, ROLES } from "../utils/permissions";
 
 const AuthContext = createContext(null);
 
+function normalizeErrorMessage(err, fallback = "Authentication request failed.") {
+  if (!err) return fallback;
+  if (typeof err === "string") return err;
+  return err.message || fallback;
+}
+
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(() => authService.getCurrentUser());
+  const [user, setUser] = useState(() => {
+    try {
+      return authService.getCurrentUser();
+    } catch {
+      return null;
+    }
+  });
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState(null);
 
-  async function login(credentials) {
+  const clearAuthError = useCallback(() => {
+    setAuthError(null);
+  }, []);
+
+  const login = useCallback(async (credentials) => {
     setAuthLoading(true);
     setAuthError(null);
     try {
       const data = await authService.login(credentials);
-      setUser(data.user || null);
+      const nextUser = data?.user ?? authService.getCurrentUser() ?? null;
+      setUser(nextUser);
       return data;
     } catch (err) {
-      setAuthError(err.message);
-      throw err;
+      const message = normalizeErrorMessage(err, "Unable to sign in.");
+      setAuthError(message);
+      throw new Error(message);
     } finally {
       setAuthLoading(false);
     }
-  }
+  }, []);
 
-  async function register(userData) {
+  const register = useCallback(async (userData) => {
     setAuthLoading(true);
     setAuthError(null);
     try {
       const data = await authService.register(userData);
-      setUser(data.user || null);
+      const nextUser = data?.user ?? authService.getCurrentUser() ?? null;
+      setUser(nextUser);
       return data;
     } catch (err) {
-      setAuthError(err.message);
-      throw err;
+      const message = normalizeErrorMessage(err, "Unable to create account.");
+      setAuthError(message);
+      throw new Error(message);
     } finally {
       setAuthLoading(false);
     }
-  }
+  }, []);
 
-  async function logout() {
+  const logout = useCallback(async () => {
     setAuthLoading(true);
     setAuthError(null);
     try {
       await authService.logout();
-      setUser(null);
+    } catch (err) {
+      setAuthError(normalizeErrorMessage(err, "Signed out locally with warnings."));
     } finally {
+      setUser(null);
       setAuthLoading(false);
     }
-  }
+  }, []);
 
-  function can(permission) {
-    return hasPermission(user?.role, permission);
-  }
-
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        role: user?.role || ROLES.MEMBER,
-        isAuthenticated: Boolean(user),
-        authLoading,
-        authError,
-        login,
-        register,
-        logout,
-        can,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
+  const can = useCallback(
+    (permission) => hasPermission(user?.role || ROLES.MEMBER, permission),
+    [user?.role]
   );
+
+  const value = useMemo(
+    () => ({
+      user,
+      role: user?.role || ROLES.MEMBER,
+      isAuthenticated: Boolean(user),
+      authLoading,
+      authError,
+      login,
+      register,
+      logout,
+      can,
+      clearAuthError,
+    }),
+    [user, authLoading, authError, login, register, logout, can, clearAuthError]
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {
   const ctx = useContext(AuthContext);
-  if (!ctx) throw new Error('useAuth must be used inside AuthProvider');
+  if (!ctx) {
+    throw new Error("useAuth must be used inside AuthProvider");
+  }
   return ctx;
 }
