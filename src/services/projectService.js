@@ -7,6 +7,8 @@ const DEFAULT_PROJECTS = [
   {
     id: 'proj-1',
     name: 'WorkPulse Core Platform',
+    category: 'Full-Stack Web',
+    lead: 'Motiur Rahman',
     description: 'Team collaboration, project tracking, and sprint management.',
     status: 'Active',
     progress: 65,
@@ -21,7 +23,16 @@ function readMockProjects() {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(DEFAULT_PROJECTS));
       return [...DEFAULT_PROJECTS];
     }
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return [...DEFAULT_PROJECTS];
+    }
+    // Ensure legacy cached projects have category & lead populated
+    return parsed.map((proj) => ({
+      category: 'Full-Stack Web',
+      lead: 'Motiur Rahman',
+      ...proj,
+    }));
   } catch {
     return [...DEFAULT_PROJECTS];
   }
@@ -46,6 +57,8 @@ export const projectService = {
       const projects = readMockProjects();
       const newProject = {
         id: `proj-${Date.now()}`,
+        category: 'Full-Stack Web',
+        lead: 'Motiur Rahman',
         status: 'Active',
         progress: 0,
         ...projectData,
@@ -69,7 +82,11 @@ export const projectService = {
       let updatedItem = null;
       const updated = projects.map((item) => {
         if (item.id === projectId) {
-          updatedItem = { ...item, ...updates, updatedAt: new Date().toISOString() };
+          updatedItem = {
+            ...item,
+            ...updates,
+            updatedAt: new Date().toISOString(),
+          };
           return updatedItem;
         }
         return item;

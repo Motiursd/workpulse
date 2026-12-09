@@ -22,7 +22,7 @@ const DEFAULT_TEAM_MEMBERS = [
     role: "Frontend & Full-Stack Lead",
     department: "Engineering",
     status: "Active",
-    activeTasks: 4,
+    activeTasks: 0,
   },
   {
     id: 2,
@@ -31,7 +31,7 @@ const DEFAULT_TEAM_MEMBERS = [
     role: "UI/UX & Frontend Developer",
     department: "Design & UI",
     status: "Active",
-    activeTasks: 2,
+    activeTasks: 0,
   },
   {
     id: 3,
@@ -40,7 +40,7 @@ const DEFAULT_TEAM_MEMBERS = [
     role: "QA & Documentation Specialist",
     department: "Quality & Ops",
     status: "On Leave",
-    activeTasks: 1,
+    activeTasks: 0,
   },
 ];
 
@@ -64,7 +64,9 @@ function loadTeamMembers() {
     const raw = localStorage.getItem(TEAM_STORAGE_KEY);
     if (!raw) return DEFAULT_TEAM_MEMBERS;
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : DEFAULT_TEAM_MEMBERS;
+    return Array.isArray(parsed) && parsed.length > 0
+      ? parsed
+      : DEFAULT_TEAM_MEMBERS;
   } catch {
     return DEFAULT_TEAM_MEMBERS;
   }
@@ -83,26 +85,49 @@ function loadWorkspaceSettings() {
 export function AppProvider({ children }) {
   const [projects, setProjects] = useState([]);
   const [tasks, setTasks] = useState([]);
-  const [teamMembers, setTeamMembers] = useState(loadTeamMembers);
-  const [workspaceSettings, setWorkspaceSettings] = useState(loadWorkspaceSettings);
+  const [rawTeamMembers, setRawTeamMembers] = useState(loadTeamMembers);
+  const [workspaceSettings, setWorkspaceSettings] =
+    useState(loadWorkspaceSettings);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
   useEffect(() => {
     try {
-      localStorage.setItem(TEAM_STORAGE_KEY, JSON.stringify(teamMembers));
+      localStorage.setItem(TEAM_STORAGE_KEY, JSON.stringify(rawTeamMembers));
     } catch {
       // Ignore storage errors
     }
-  }, [teamMembers]);
+  }, [rawTeamMembers]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(workspaceSettings));
+      localStorage.setItem(
+        SETTINGS_STORAGE_KEY,
+        JSON.stringify(workspaceSettings)
+      );
     } catch {
       // Ignore storage errors
     }
   }, [workspaceSettings]);
+
+  // Dynamically compute active (non-completed) tasks per team member
+  const teamMembers = useMemo(() => {
+    return rawTeamMembers.map((member) => {
+      const normalizedName = member.name.trim().toLowerCase();
+      const count = tasks.filter((task) => {
+        const assignee = String(task?.assignee || "").trim().toLowerCase();
+        const status = String(task?.status || "").trim().toLowerCase();
+        const isDone =
+          status === "completed" || status === "done" || Boolean(task?.completed);
+        return assignee === normalizedName && !isDone;
+      }).length;
+
+      return {
+        ...member,
+        activeTasks: count,
+      };
+    });
+  }, [rawTeamMembers, tasks]);
 
   const clearError = useCallback(() => {
     setError(null);
@@ -207,12 +232,17 @@ export function AppProvider({ children }) {
       const updated = await taskService.updateTaskStatus(id, status);
       setTasks((prev) =>
         prev.map((t) =>
-          t.id === id ? { ...t, ...updated, status: updated?.status ?? status } : t
+          t.id === id
+            ? { ...t, ...updated, status: updated?.status ?? status }
+            : t
         )
       );
       return updated;
     } catch (err) {
-      const message = normalizeErrorMessage(err, "Failed to update task status.");
+      const message = normalizeErrorMessage(
+        err,
+        "Failed to update task status."
+      );
       setError(message);
       throw new Error(message);
     }
@@ -240,12 +270,12 @@ export function AppProvider({ children }) {
       status: memberData.status === "On Leave" ? "On Leave" : "Active",
       activeTasks: Number(memberData.activeTasks ?? 0),
     };
-    setTeamMembers((prev) => [...prev, newMember]);
+    setRawTeamMembers((prev) => [...prev, newMember]);
     return newMember;
   }, []);
 
   const toggleTeamMemberStatus = useCallback(async (id) => {
-    setTeamMembers((prev) =>
+    setRawTeamMembers((prev) =>
       prev.map((member) => {
         if (member.id !== id) return member;
         return {
@@ -257,7 +287,7 @@ export function AppProvider({ children }) {
   }, []);
 
   const removeTeamMember = useCallback(async (id) => {
-    setTeamMembers((prev) => prev.filter((member) => member.id !== id));
+    setRawTeamMembers((prev) => prev.filter((member) => member.id !== id));
   }, []);
 
   const updateWorkspaceSettings = useCallback(async (nextSettings) => {

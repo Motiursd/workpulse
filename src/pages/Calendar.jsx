@@ -1,12 +1,18 @@
 import React, { useEffect, useMemo, useState } from "react";
 
 const EVENTS_STORAGE_KEY = "workpulse_calendar_events_v1";
+const PRIMARY_PROJECT_NAME = "WorkPulse Core Platform";
+const LEGACY_PROJECT_NAMES = new Set([
+  "website development",
+  "mobile app design",
+  "database management",
+]);
 
 const INITIAL_EVENTS = [
   {
     id: 1,
     title: "UI & Layout Architecture Review",
-    project: "Website Development",
+    project: PRIMARY_PROJECT_NAME,
     date: "2026-12-08",
     type: "Milestone",
     owner: "Motiur Rahman",
@@ -14,7 +20,7 @@ const INITIAL_EVENTS = [
   {
     id: 2,
     title: "Sprint 2 Task & Status Workflow Demo",
-    project: "WorkPulse Core Platform",
+    project: PRIMARY_PROJECT_NAME,
     date: "2026-12-10",
     type: "Sprint",
     owner: "Estiak Ahmed",
@@ -22,7 +28,7 @@ const INITIAL_EVENTS = [
   {
     id: 3,
     title: "Mobile Task Card Wireframe Sign-off",
-    project: "Mobile App Design",
+    project: PRIMARY_PROJECT_NAME,
     date: "2026-12-14",
     type: "Deadline",
     owner: "Estiak Ahmed",
@@ -30,19 +36,33 @@ const INITIAL_EVENTS = [
   {
     id: 4,
     title: "Database Schema & API Sync Check",
-    project: "Database Management",
+    project: PRIMARY_PROJECT_NAME,
     date: "2026-12-18",
     type: "Review",
     owner: "Motiur Rahman",
   },
 ];
 
+function normalizeEventProject(rawProject) {
+  const cleaned = String(rawProject || "").trim();
+  if (!cleaned || LEGACY_PROJECT_NAMES.has(cleaned.toLowerCase())) {
+    return PRIMARY_PROJECT_NAME;
+  }
+  return cleaned;
+}
+
 function loadInitialEvents() {
   try {
     const raw = localStorage.getItem(EVENTS_STORAGE_KEY);
     if (!raw) return INITIAL_EVENTS;
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : INITIAL_EVENTS;
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return INITIAL_EVENTS;
+    }
+    return parsed.map((ev) => ({
+      ...ev,
+      project: normalizeEventProject(ev?.project),
+    }));
   } catch {
     return INITIAL_EVENTS;
   }
@@ -55,7 +75,7 @@ function Calendar() {
   const [showForm, setShowForm] = useState(false);
 
   const [title, setTitle] = useState("");
-  const [project, setProject] = useState("WorkPulse Core Platform");
+  const [project, setProject] = useState(PRIMARY_PROJECT_NAME);
   const [date, setDate] = useState("2026-12-20");
   const [type, setType] = useState("Milestone");
   const [owner, setOwner] = useState("Motiur Rahman");
@@ -72,10 +92,11 @@ function Calendar() {
     return events.filter((item) => {
       const matchesType = selectedType === "All" || item.type === selectedType;
       const q = search.trim().toLowerCase();
+      const projectLabel = normalizeEventProject(item.project);
       const matchesQuery =
         !q ||
         item.title.toLowerCase().includes(q) ||
-        item.project.toLowerCase().includes(q) ||
+        projectLabel.toLowerCase().includes(q) ||
         item.owner.toLowerCase().includes(q);
       return matchesType && matchesQuery;
     });
@@ -88,7 +109,7 @@ function Calendar() {
     const newItem = {
       id: Date.now(),
       title: title.trim(),
-      project: project.trim() || "WorkPulse Core Platform",
+      project: normalizeEventProject(project),
       date,
       type,
       owner: owner.trim() || "Motiur Rahman",
@@ -295,63 +316,85 @@ function Calendar() {
               No scheduled items match your current filter.
             </p>
           ) : (
-            filteredEvents.map((ev) => (
-              <div
-                key={ev.id}
-                style={{
-                  border: "1px solid #e2e8f0",
-                  borderRadius: "10px",
-                  padding: "16px",
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  gap: "16px",
-                  flexWrap: "wrap",
-                  backgroundColor: "#f8fafc",
-                }}
-              >
-                <div>
-                  <div style={{ fontWeight: 700, fontSize: "16px", color: "#0f172a" }}>
-                    {ev.title}
+            filteredEvents.map((ev) => {
+              const displayProject = normalizeEventProject(ev.project);
+              return (
+                <div
+                  key={ev.id}
+                  style={{
+                    border: "1px solid #e2e8f0",
+                    borderRadius: "10px",
+                    padding: "16px",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: "16px",
+                    flexWrap: "wrap",
+                    backgroundColor: "#f8fafc",
+                  }}
+                >
+                  <div>
+                    <div
+                      style={{
+                        fontWeight: 700,
+                        fontSize: "16px",
+                        color: "#0f172a",
+                      }}
+                    >
+                      {ev.title}
+                    </div>
+                    <div
+                      style={{
+                        marginTop: "4px",
+                        fontSize: "13px",
+                        color: "#475569",
+                      }}
+                    >
+                      Project: <strong>{displayProject}</strong> • Owner:{" "}
+                      <strong>{ev.owner}</strong> • Date:{" "}
+                      <strong>{ev.date}</strong>
+                    </div>
                   </div>
-                  <div style={{ marginTop: "4px", fontSize: "13px", color: "#475569" }}>
-                    Project: <strong>{ev.project}</strong> • Owner:{" "}
-                    <strong>{ev.owner}</strong> • Date: <strong>{ev.date}</strong>
-                  </div>
-                </div>
 
-                <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                  <span
+                  <div
                     style={{
-                      padding: "5px 10px",
-                      borderRadius: "999px",
-                      fontSize: "12px",
-                      fontWeight: 600,
-                      backgroundColor: "#dbeafe",
-                      color: "#1d4ed8",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "10px",
                     }}
                   >
-                    {ev.type}
-                  </span>
+                    <span
+                      style={{
+                        padding: "5px 10px",
+                        borderRadius: "999px",
+                        fontSize: "12px",
+                        fontWeight: 600,
+                        backgroundColor: "#dbeafe",
+                        color: "#1d4ed8",
+                      }}
+                    >
+                      {ev.type}
+                    </span>
 
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(ev.id)}
-                    style={{
-                      padding: "7px 12px",
-                      borderRadius: "8px",
-                      border: "1px solid #fecaca",
-                      backgroundColor: "#fff1f2",
-                      color: "#be123c",
-                      fontWeight: 600,
-                      cursor: "pointer",
-                    }}
-                  >
-                    Delete
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(ev.id)}
+                      style={{
+                        padding: "7px 12px",
+                        borderRadius: "8px",
+                        border: "1px solid #fecaca",
+                        backgroundColor: "#fff1f2",
+                        color: "#be123c",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Delete
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </div>

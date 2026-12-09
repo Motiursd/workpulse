@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import "../styles/dashboard.css";
 import { useApp } from "../context/AppContext";
 import { useToast } from "../context/ToastContext";
@@ -6,6 +6,11 @@ import TaskFilterBar from "../components/TaskFilterBar";
 import ConfirmDialog from "../components/ConfirmDialog";
 
 const SETTINGS_STORAGE_KEY = "workpulse_workspace_settings_v1";
+const LEGACY_PROJECT_NAMES = new Set([
+  "website development",
+  "mobile app design",
+  "database management",
+]);
 
 function getWorkspacePrefs() {
   try {
@@ -23,9 +28,12 @@ function getWorkspacePrefs() {
   }
 }
 
-const buildEmptyTaskForm = (defaultPriority = "Medium") => ({
+const buildEmptyTaskForm = (
+  defaultPriority = "Medium",
+  defaultProject = "WorkPulse Core Platform"
+) => ({
   title: "",
-  project: "Website Development",
+  project: defaultProject,
   assignee: "Motiur Rahman",
   priority: defaultPriority,
   status: "Todo",
@@ -57,9 +65,10 @@ function matchesStatusFilter(taskStatus, filterValue) {
 }
 
 const Tasks = () => {
-  const prefs = getWorkspacePrefs();
   const {
+    projects,
     tasks,
+    teamMembers,
     loading,
     error,
     refreshAll,
@@ -69,6 +78,36 @@ const Tasks = () => {
     removeTask,
   } = useApp();
   const { showToast } = useToast();
+
+  const prefs = useMemo(() => getWorkspacePrefs(), []);
+
+  const primaryProjectName = useMemo(() => {
+    if (Array.isArray(projects) && projects.length > 0 && projects[0]?.name) {
+      return projects[0].name;
+    }
+    return "WorkPulse Core Platform";
+  }, [projects]);
+
+  const resolveTaskProjectName = useMemo(() => {
+    const validNames = new Set(
+      (Array.isArray(projects) ? projects : [])
+        .map((p) => String(p?.name || "").trim())
+        .filter(Boolean)
+    );
+
+    return (rawProject) => {
+      const cleaned = String(rawProject || "").trim();
+      if (!cleaned) return primaryProjectName;
+      if (
+        validNames.size > 0 &&
+        !validNames.has(cleaned) &&
+        LEGACY_PROJECT_NAMES.has(cleaned.toLowerCase())
+      ) {
+        return primaryProjectName;
+      }
+      return cleaned;
+    };
+  }, [projects, primaryProjectName]);
 
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -80,8 +119,18 @@ const Tasks = () => {
   const [pendingDeleteTask, setPendingDeleteTask] = useState(null);
   const [localError, setLocalError] = useState(null);
   const [formData, setFormData] = useState(() =>
-    buildEmptyTaskForm(prefs.defaultPriority)
+    buildEmptyTaskForm(prefs.defaultPriority, primaryProjectName)
   );
+
+  useEffect(() => {
+    setFormData((prev) => ({
+      ...prev,
+      project:
+        !prev.project || LEGACY_PROJECT_NAMES.has(prev.project.toLowerCase())
+          ? primaryProjectName
+          : prev.project,
+    }));
+  }, [primaryProjectName]);
 
   const safeTasks = Array.isArray(tasks) ? tasks : [];
   const displayError = localError || error;
@@ -93,7 +142,9 @@ const Tasks = () => {
       const next = !prev;
       if (next) {
         const latestPrefs = getWorkspacePrefs();
-        setFormData(buildEmptyTaskForm(latestPrefs.defaultPriority));
+        setFormData(
+          buildEmptyTaskForm(latestPrefs.defaultPriority, primaryProjectName)
+        );
       }
       return next;
     });
@@ -106,7 +157,7 @@ const Tasks = () => {
     const payload = {
       ...formData,
       title: formData.title.trim(),
-      project: formData.project.trim() || "General",
+      project: formData.project.trim() || primaryProjectName,
       assignee: formData.assignee.trim() || "Unassigned",
     };
 
@@ -116,7 +167,10 @@ const Tasks = () => {
 
     try {
       await addTask(payload);
-      setFormData(buildEmptyTaskForm(getWorkspacePrefs().defaultPriority));
+      const latestPrefs = getWorkspacePrefs();
+      setFormData(
+        buildEmptyTaskForm(latestPrefs.defaultPriority, primaryProjectName)
+      );
       setShowForm(false);
       showToast("Task created.", "info");
     } catch (err) {
@@ -185,10 +239,11 @@ const Tasks = () => {
 
     const list = safeTasks.filter((task) => {
       if (!task) return false;
+      const projectLabel = resolveTaskProjectName(task.project);
       const matchesSearch =
         !q ||
         (task.title || "").toLowerCase().includes(q) ||
-        (task.project || "").toLowerCase().includes(q) ||
+        projectLabel.toLowerCase().includes(q) ||
         (task.assignee || "").toLowerCase().includes(q);
 
       const matchesStatus = matchesStatusFilter(task.status, statusFilter);
@@ -214,12 +269,20 @@ const Tasks = () => {
     }
 
     return list;
-  }, [safeTasks, searchTerm, statusFilter, priorityFilter, sortBy]);
+  }, [
+    safeTasks,
+    searchTerm,
+    statusFilter,
+    priorityFilter,
+    sortBy,
+    resolveTaskProjectName,
+  ]);
 
   const stats = useMemo(() => {
     return {
       total: safeTasks.length,
-      todo: safeTasks.filter((t) => String(t.status).toLowerCase() === "todo").length,
+      todo: safeTasks.filter((t) => String(t.status).toLowerCase() === "todo")
+        .length,
       inProgress: safeTasks.filter(
         (t) => String(t.status).toLowerCase() === "in progress"
       ).length,
@@ -234,6 +297,20 @@ const Tasks = () => {
     if (status === "In Progress") return "status-progress";
     return "";
   };
+
+  const projectOptions = useMemo(() => {
+    const names = (Array.isArray(projects) ? projects : [])
+      .map((p) => p?.name)
+      .filter(Boolean);
+    return names.length > 0 ? names : [primaryProjectName];
+  }, [projects, primaryProjectName]);
+
+  const memberOptions = useMemo(() => {
+    const names = (Array.isArray(teamMembers) ? teamMembers : [])
+      .map((m) => m?.name)
+      .filter(Boolean);
+    return names.length > 0 ? names : ["Motiur Rahman", "Estiak Ahmed", "Nafis Chowdhury"];
+  }, [teamMembers]);
 
   return (
     <div className="dashboard-container">
@@ -369,43 +446,79 @@ const Tasks = () => {
             }}
           >
             <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-              <label style={{ fontSize: "13px", fontWeight: 600 }}>Task Title</label>
+              <label style={{ fontSize: "13px", fontWeight: 600 }}>
+                Task Title
+              </label>
               <input
                 type="text"
                 required
                 placeholder="e.g., Build login form validation"
                 value={formData.title}
-                onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                style={{ padding: "9px 12px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+                onChange={(e) =>
+                  setFormData({ ...formData, title: e.target.value })
+                }
+                style={{
+                  padding: "9px 12px",
+                  borderRadius: "8px",
+                  border: "1px solid #cbd5e1",
+                }}
               />
             </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
               <label style={{ fontSize: "13px", fontWeight: 600 }}>Project</label>
-              <input
-                type="text"
+              <select
                 value={formData.project}
-                onChange={(e) => setFormData({ ...formData, project: e.target.value })}
-                style={{ padding: "9px 12px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
-              />
+                onChange={(e) =>
+                  setFormData({ ...formData, project: e.target.value })
+                }
+                style={{
+                  padding: "9px 12px",
+                  borderRadius: "8px",
+                  border: "1px solid #cbd5e1",
+                }}
+              >
+                {projectOptions.map((projName) => (
+                  <option key={projName} value={projName}>
+                    {projName}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
               <label style={{ fontSize: "13px", fontWeight: 600 }}>Assignee</label>
-              <input
-                type="text"
+              <select
                 value={formData.assignee}
-                onChange={(e) => setFormData({ ...formData, assignee: e.target.value })}
-                style={{ padding: "9px 12px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
-              />
+                onChange={(e) =>
+                  setFormData({ ...formData, assignee: e.target.value })
+                }
+                style={{
+                  padding: "9px 12px",
+                  borderRadius: "8px",
+                  border: "1px solid #cbd5e1",
+                }}
+              >
+                {memberOptions.map((memberName) => (
+                  <option key={memberName} value={memberName}>
+                    {memberName}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
               <label style={{ fontSize: "13px", fontWeight: 600 }}>Priority</label>
               <select
                 value={formData.priority}
-                onChange={(e) => setFormData({ ...formData, priority: e.target.value })}
-                style={{ padding: "9px 12px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+                onChange={(e) =>
+                  setFormData({ ...formData, priority: e.target.value })
+                }
+                style={{
+                  padding: "9px 12px",
+                  borderRadius: "8px",
+                  border: "1px solid #cbd5e1",
+                }}
               >
                 <option value="High">High</option>
                 <option value="Medium">Medium</option>
@@ -417,8 +530,14 @@ const Tasks = () => {
               <label style={{ fontSize: "13px", fontWeight: 600 }}>Status</label>
               <select
                 value={formData.status}
-                onChange={(e) => setFormData({ ...formData, status: e.target.value })}
-                style={{ padding: "9px 12px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+                onChange={(e) =>
+                  setFormData({ ...formData, status: e.target.value })
+                }
+                style={{
+                  padding: "9px 12px",
+                  borderRadius: "8px",
+                  border: "1px solid #cbd5e1",
+                }}
               >
                 <option value="Todo">Todo</option>
                 <option value="In Progress">In Progress</option>
@@ -427,12 +546,20 @@ const Tasks = () => {
             </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-              <label style={{ fontSize: "13px", fontWeight: 600 }}>Due Date</label>
+              <label style={{ fontSize: "13px", fontWeight: 600 }}>
+                Due Date
+              </label>
               <input
                 type="date"
                 value={formData.dueDate}
-                onChange={(e) => setFormData({ ...formData, dueDate: e.target.value })}
-                style={{ padding: "9px 12px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+                onChange={(e) =>
+                  setFormData({ ...formData, dueDate: e.target.value })
+                }
+                style={{
+                  padding: "9px 12px",
+                  borderRadius: "8px",
+                  border: "1px solid #cbd5e1",
+                }}
               />
             </div>
 
@@ -472,20 +599,26 @@ const Tasks = () => {
           {loading && safeTasks.length === 0 ? (
             <p className="dashboard-subtitle">Loading tasks...</p>
           ) : filteredTasks.length === 0 ? (
-            <p className="dashboard-subtitle">No tasks match the current filters.</p>
+            <p className="dashboard-subtitle">
+              No tasks match the current filters.
+            </p>
           ) : (
             filteredTasks.map((task, idx) => {
-              const pStyle = PRIORITY_STYLES[task.priority] || PRIORITY_STYLES.Medium;
+              const pStyle =
+                PRIORITY_STYLES[task.priority] || PRIORITY_STYLES.Medium;
+              const displayProject = resolveTaskProjectName(task.project);
               return (
                 <div
                   key={task.id ?? idx}
                   className="project-item"
-                  style={prefs.compactCards ? { padding: "10px 14px" } : undefined}
+                  style={
+                    prefs.compactCards ? { padding: "10px 14px" } : undefined
+                  }
                 >
                   <div className="project-info">
                     <h4>{task.title}</h4>
                     <p>
-                      Project: <strong>{task.project || "General"}</strong> • Assignee:{" "}
+                      Project: <strong>{displayProject}</strong> • Assignee:{" "}
                       <strong>{task.assignee || "Unassigned"}</strong>
                       {task.dueDate ? ` • Due ${task.dueDate}` : ""}
                     </p>
@@ -516,7 +649,8 @@ const Tasks = () => {
                     <span
                       className={`status-badge ${getStatusBadgeClass(task.status)}`}
                       style={{
-                        background: task.status === "Todo" ? "#f1f5f9" : undefined,
+                        background:
+                          task.status === "Todo" ? "#f1f5f9" : undefined,
                         color: task.status === "Todo" ? "#475569" : undefined,
                       }}
                     >
