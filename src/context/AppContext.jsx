@@ -13,6 +13,7 @@ const AppContext = createContext(null);
 
 const TEAM_STORAGE_KEY = "workpulse_team_members_v1";
 const SETTINGS_STORAGE_KEY = "workpulse_workspace_settings_v1";
+const EVENTS_STORAGE_KEY = "workpulse_events_v1";
 
 const DEFAULT_TEAM_MEMBERS = [
   {
@@ -53,6 +54,25 @@ const DEFAULT_WORKSPACE_SETTINGS = {
   compactCards: false,
 };
 
+const DEFAULT_EVENTS = [
+  {
+    id: 1,
+    title: "UI & Layout Architecture Review",
+    project: "Website Development",
+    owner: "Motiur Rahman",
+    date: "2026-12-08",
+    type: "Milestone",
+  },
+  {
+    id: 2,
+    title: "Sprint 2 Task & Status Workflow Demo",
+    project: "WorkPulse Core Platform",
+    owner: "Estiak Ahmed",
+    date: "2026-12-10",
+    type: "Sprint",
+  },
+];
+
 function normalizeErrorMessage(err, fallback = "Something went wrong.") {
   if (!err) return fallback;
   if (typeof err === "string") return err;
@@ -82,12 +102,25 @@ function loadWorkspaceSettings() {
   }
 }
 
+function loadEvents() {
+  try {
+    const raw = localStorage.getItem(EVENTS_STORAGE_KEY);
+    if (!raw) return DEFAULT_EVENTS;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : DEFAULT_EVENTS;
+  } catch {
+    return DEFAULT_EVENTS;
+  }
+}
+
 export function AppProvider({ children }) {
   const [projects, setProjects] = useState([]);
   const [tasks, setTasks] = useState([]);
   const [rawTeamMembers, setRawTeamMembers] = useState(loadTeamMembers);
   const [workspaceSettings, setWorkspaceSettings] =
     useState(loadWorkspaceSettings);
+  const [events, setEvents] = useState(loadEvents);
+  const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
@@ -110,7 +143,14 @@ export function AppProvider({ children }) {
     }
   }, [workspaceSettings]);
 
-  // Dynamically compute active (non-completed) tasks per team member
+  useEffect(() => {
+    try {
+      localStorage.setItem(EVENTS_STORAGE_KEY, JSON.stringify(events));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [events]);
+
   const teamMembers = useMemo(() => {
     return rawTeamMembers.map((member) => {
       const normalizedName = member.name.trim().toLowerCase();
@@ -307,12 +347,23 @@ export function AppProvider({ children }) {
     }
   }, []);
 
+  const addEvent = useCallback((eventItem) => {
+    setEvents((prev) => [...prev, { id: Date.now(), ...eventItem }]);
+  }, []);
+
+  const deleteEvent = useCallback((id) => {
+    setEvents((prev) => prev.filter((ev) => ev.id !== id));
+  }, []);
+
   const value = useMemo(
     () => ({
       projects,
       tasks,
       teamMembers,
       workspaceSettings,
+      events,
+      searchQuery,
+      setSearchQuery,
       loading,
       error,
       refreshAll,
@@ -329,12 +380,16 @@ export function AppProvider({ children }) {
       removeTeamMember,
       updateWorkspaceSettings,
       resetWorkspaceSettings,
+      addEvent,
+      deleteEvent,
     }),
     [
       projects,
       tasks,
       teamMembers,
       workspaceSettings,
+      events,
+      searchQuery,
       loading,
       error,
       refreshAll,
@@ -351,6 +406,8 @@ export function AppProvider({ children }) {
       removeTeamMember,
       updateWorkspaceSettings,
       resetWorkspaceSettings,
+      addEvent,
+      deleteEvent,
     ]
   );
 
@@ -364,3 +421,5 @@ export function useApp() {
   }
   return ctx;
 }
+
+export default AppContext;

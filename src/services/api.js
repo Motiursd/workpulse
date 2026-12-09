@@ -1,17 +1,57 @@
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api';
 
+const STORAGE_USERS_KEY = 'workpulse_users';
+const STORAGE_SESSION_KEY = 'workpulse_session';
+const TOKEN_KEY = 'workpulse_token';
+
 const getAuthToken = () => {
-  return localStorage.getItem('workpulse_token');
+  try {
+    return localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
 };
 
 export const setAuthToken = (token) => {
-  if (token) {
-    localStorage.setItem('workpulse_token', token);
-  } else {
-    localStorage.removeItem('workpulse_token');
+  try {
+    if (token) {
+      localStorage.setItem(TOKEN_KEY, token);
+    } else {
+      localStorage.removeItem(TOKEN_KEY);
+    }
+  } catch {
+    // Ignore storage errors
   }
 };
+
+function getStoredUsers() {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_USERS_KEY)) || [];
+  } catch {
+    return [];
+  }
+}
+
+function getStoredSession() {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_SESSION_KEY)) || null;
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredSession(sessionUser) {
+  try {
+    if (sessionUser) {
+      localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(sessionUser));
+    } else {
+      localStorage.removeItem(STORAGE_SESSION_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 async function request(endpoint, { method = 'GET', body = null, headers = {} } = {}) {
   const token = getAuthToken();
@@ -60,11 +100,106 @@ async function request(endpoint, { method = 'GET', body = null, headers = {} } =
 }
 
 export const authAPI = {
-  login: (credentials) =>
-    request('/auth/login', { method: 'POST', body: credentials }),
-  register: (userData) =>
-    request('/auth/register', { method: 'POST', body: userData }),
-  logout: () => request('/auth/logout', { method: 'POST' }),
+  async register({ name, email, password, role = 'Member' }) {
+    const res = await request('/auth/register', {
+      method: 'POST',
+      body: { name, email, password, role },
+    });
+
+    if (res.success) {
+      const user = res.data?.user ?? res.data ?? null;
+      if (res.data?.token) setAuthToken(res.data.token);
+      if (user) saveStoredSession(user);
+      return { success: true, user, data: res.data };
+    }
+
+    if (res.status === 0) {
+      const cleanEmail = String(email || '').trim().toLowerCase();
+      const users = getStoredUsers();
+
+      if (users.some((u) => u.email === cleanEmail)) {
+        return {
+          success: false,
+          message: 'An account with this email already exists.',
+        };
+      }
+
+      const newUser = {
+        id: Date.now(),
+        name: String(name || '').trim() || cleanEmail.split('@')[0],
+        email: cleanEmail,
+        password,
+        role,
+      };
+
+      try {
+        localStorage.setItem(STORAGE_USERS_KEY, JSON.stringify([...users, newUser]));
+      } catch {
+        // Ignore storage errors
+      }
+
+      const sessionUser = {
+        id: newUser.id,
+        name: newUser.name,
+        email: newUser.email,
+        role: newUser.role,
+      };
+      saveStoredSession(sessionUser);
+
+      return { success: true, user: sessionUser };
+    }
+
+    return res;
+  },
+
+  async login({ email, password }) {
+    const res = await request('/auth/login', {
+      method: 'POST',
+      body: { email, password },
+    });
+
+    if (res.success) {
+      const user = res.data?.user ?? res.data ?? null;
+      if (res.data?.token) setAuthToken(res.data.token);
+      if (user) saveStoredSession(user);
+      return { success: true, user, data: res.data };
+    }
+
+    if (res.status === 0) {
+      const cleanEmail = String(email || '').trim().toLowerCase();
+      const users = getStoredUsers();
+      const matched = users.find(
+        (u) => u.email === cleanEmail && u.password === password
+      );
+
+      if (!matched) {
+        return { success: false, message: 'Invalid email or password.' };
+      }
+
+      const sessionUser = {
+        id: matched.id,
+        name: matched.name,
+        email: matched.email,
+        role: matched.role,
+      };
+      saveStoredSession(sessionUser);
+
+      return { success: true, user: sessionUser };
+    }
+
+    return res;
+  },
+
+  async logout() {
+    saveStoredSession(null);
+    setAuthToken(null);
+    return request('/auth/logout', { method: 'POST' });
+  },
+
+  getCurrentUser() {
+    return getStoredSession();
+  },
+
   getMe: () => request('/auth/me'),
 };
 
@@ -73,46 +208,4 @@ export const projectsAPI = {
     const query = new URLSearchParams(params).toString();
     return request(`/projects${query ? `?${query}` : ''}`);
   },
-  getById: (id) => request(`/projects/${id}`),
-  create: (projectData) =>
-    request('/projects', { method: 'POST', body: projectData }),
-  update: (id, projectData) =>
-    request(`/projects/${id}`, { method: 'PUT', body: projectData }),
-  remove: (id) => request(`/projects/${id}`, { method: 'DELETE' }),
-};
-
-export const tasksAPI = {
-  getAll: (params = {}) => {
-    const query = new URLSearchParams(params).toString();
-    return request(`/tasks${query ? `?${query}` : ''}`);
-  },
-  getById: (id) => request(`/tasks/${id}`),
-  create: (taskData) => request('/tasks', { method: 'POST', body: taskData }),
-  update: (id, taskData) =>
-    request(`/tasks/${id}`, { method: 'PUT', body: taskData }),
-  remove: (id) => request(`/tasks/${id}`, { method: 'DELETE' }),
-};
-
-export const teamAPI = {
-  getAll: () => request('/team'),
-  add: (memberData) => request('/team', { method: 'POST', body: memberData }),
-  update: (id, memberData) =>
-    request(`/team/${id}`, { method: 'PUT', body: memberData }),
-  remove: (id) => request(`/team/${id}`, { method: 'DELETE' }),
-};
-
-export const aiAPI = {
-  suggestSubtasks: (payload) =>
-    request('/ai/suggest-subtasks', { method: 'POST', body: payload }),
-  generateSprintSummary: (payload) =>
-    request('/ai/sprint-summary', { method: 'POST', body: payload }),
-};
-
-export default {
-  auth: authAPI,
-  projects: projectsAPI,
-  tasks: tasksAPI,
-  team: teamAPI,
-  ai: aiAPI,
-  setAuthToken,
-};
+  

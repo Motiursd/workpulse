@@ -1,9 +1,8 @@
 import React, { useMemo } from "react";
 import { Link } from "react-router-dom";
+import { useAuth } from "../context/AuthContext";
+import { useApp } from "../context/AppContext";
 import "../styles/dashboard.css";
-
-const TASKS_STORAGE_KEY = "workpulse_tasks_v1";
-const SETTINGS_STORAGE_KEY = "workpulse_workspace_settings_v1";
 
 const fallbackProjects = [
   {
@@ -41,36 +40,42 @@ const recentActivities = [
   { id: 3, user: "Motiur Rahman", action: "completed Database Management milestone", time: "Yesterday" },
 ];
 
-function readStoredTasks() {
-  try {
-    const raw = localStorage.getItem(TASKS_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-function readCompactPref() {
-  try {
-    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return false;
-    return Boolean(JSON.parse(raw)?.compactCards);
-  } catch {
-    return false;
-  }
-}
-
 const Dashboard = () => {
-  const compactCards = readCompactPref();
+  const { user, isAuthenticated, logout } = useAuth();
+  const {
+    projects: contextProjects,
+    tasks: contextTasks,
+    teamMembers,
+    workspaceSettings,
+    searchQuery,
+    setSearchQuery,
+  } = useApp();
 
-  const { stats, projects } = useMemo(() => {
-    const storedTasks = readStoredTasks();
-    const totalTasks = storedTasks ? storedTasks.length : 48;
-    const completedTasks = storedTasks
-      ? storedTasks.filter((t) => String(t.status || "").toLowerCase() === "completed").length
-      : 32;
+  const compactCards = Boolean(workspaceSettings?.compactCards);
+
+  const activeProjects = useMemo(() => {
+    const base =
+      Array.isArray(contextProjects) && contextProjects.length > 0
+        ? contextProjects
+        : fallbackProjects;
+    const q = String(searchQuery || "").trim().toLowerCase();
+    if (!q) return base;
+    return base.filter((p) =>
+      String(p.name || p.title || "").toLowerCase().includes(q)
+    );
+  }, [contextProjects, searchQuery]);
+
+  const { stats } = useMemo(() => {
+    const tasksList = Array.isArray(contextTasks) ? contextTasks : [];
+    const totalProjectsCount =
+      Array.isArray(contextProjects) && contextProjects.length > 0
+        ? contextProjects.length
+        : fallbackProjects.length;
+    const totalTasks = tasksList.length;
+    const completedTasks = tasksList.filter((t) => {
+      const st = String(t?.status || "").toLowerCase();
+      return st === "completed" || st === "done" || st === "shipped" || Boolean(t?.completed);
+    }).length;
     const pendingTasks = Math.max(0, totalTasks - completedTasks);
     const completionPct =
       totalTasks > 0 ? ((completedTasks / totalTasks) * 100).toFixed(1) : "0.0";
@@ -79,7 +84,7 @@ const Dashboard = () => {
       {
         id: "projects",
         label: "Total Projects",
-        value: fallbackProjects.length,
+        value: totalProjectsCount,
         trend: "Active workspace",
         color: "blue",
       },
@@ -87,7 +92,7 @@ const Dashboard = () => {
         id: "tasks",
         label: "Total Tasks",
         value: totalTasks,
-        trend: storedTasks ? "Synced with My Tasks" : "+8 this week",
+        trend: `${Array.isArray(teamMembers) ? teamMembers.length : 0} team members`,
         color: "indigo",
       },
       {
@@ -106,26 +111,59 @@ const Dashboard = () => {
       },
     ];
 
-    return { stats: nextStats, projects: fallbackProjects };
-  }, []);
+    return { stats: nextStats };
+  }, [contextProjects, contextTasks, teamMembers]);
 
   return (
-    <div className="dashboard-container">
-      {/* Header */}
-      <div className="dashboard-header">
+    <div className="dashboard-page" style={{ padding: "20px" }}>
+      <div
+        className="dashboard-header"
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: "12px",
+          flexWrap: "wrap",
+          marginBottom: "20px",
+        }}
+      >
         <div>
-          <h1>Dashboard</h1>
-          <p className="dashboard-subtitle">
-            Welcome back! Here is an overview of your team&apos;s workspace and project progress.
+          <h1 style={{ margin: 0 }}>WorkPulse Dashboard</h1>
+          <p style={{ margin: "4px 0 0" }}>
+            {isAuthenticated && user
+              ? `Welcome back, ${user.name || user.email} (${user.role || "Member"})`
+              : "Welcome to WorkPulse — sign in to manage your workspace"}
           </p>
         </div>
-        <div className="dashboard-actions">
-          <Link to="/tasks" className="btn-secondary">
-            View Tasks
-          </Link>
-          <Link to="/projects" className="btn-primary">
-            + Create Project
-          </Link>
+
+        <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+          <input
+            type="text"
+            placeholder="Search projects..."
+            value={searchQuery || ""}
+            onChange={(e) => setSearchQuery?.(e.target.value)}
+            style={{
+              padding: "8px 12px",
+              borderRadius: "6px",
+              border: "1px solid #ccc",
+              minWidth: "220px",
+            }}
+          />
+
+          {isAuthenticated && (
+            <button
+              type="button"
+              onClick={logout}
+              style={{
+                padding: "8px 14px",
+                borderRadius: "6px",
+                border: "none",
+                cursor: "pointer",
+              }}
+            >
+              Logout
+            </button>
+          )}
         </div>
       </div>
 
@@ -140,86 +178,79 @@ const Dashboard = () => {
         ))}
       </div>
 
-      {/* Main Content Grid */}
-      <div className="dashboard-main-grid">
-        {/* Recent Projects */}
-        <div className="dashboard-card">
-          <div className="card-header">
-            <h3>Recent Projects</h3>
-            <Link to="/projects" className="view-all-link">
-              View All →
-            </Link>
+      {/* Projects & Activity Section */}
+      <div className="dashboard-content-grid" style={{ marginTop: "24px" }}>
+        <div className="dashboard-panel">
+          <div className="panel-header">
+            <h3>Projects</h3>
+            <Link to="/projects">View all</Link>
           </div>
 
-          <div className="project-list" style={{ gap: compactCards ? "8px" : "12px" }}>
-            {projects.map((project) => {
-              const rawPct = Number(project.progress ?? 0);
-              const pct = Number.isNaN(rawPct) ? 0 : Math.max(0, Math.min(100, rawPct));
-              const isCompleted = project.status === "Completed" || pct === 100;
+          {activeProjects.length === 0 ? (
+            <p>No matching projects found.</p>
+          ) : (
+            <div className="project-list" style={{ gap: compactCards ? "8px" : "12px" }}>
+              {activeProjects.map((project) => {
+                const rawPct = Number(project.progress ?? 0);
+                const pct = Number.isNaN(rawPct) ? 0 : Math.max(0, Math.min(100, rawPct));
+                const isCompleted = project.status === "Completed" || pct === 100;
 
-              return (
-                <div
-                  key={project.id}
-                  className="project-item"
-                  style={compactCards ? { padding: "10px 14px" } : undefined}
-                >
-                  <div className="project-info">
-                    <h4>{project.name || "Untitled Project"}</h4>
-                    <p>
-                      {project.category || "General"} • Lead:{" "}
-                      <strong>{project.lead || "Unassigned"}</strong>
-                      {project.deadline ? ` • Due ${project.deadline}` : ""}
-                    </p>
-                  </div>
+                return (
+                  <div
+                    key={project.id}
+                    className="project-item"
+                    style={compactCards ? { padding: "10px 14px" } : undefined}
+                  >
+                    <div className="project-info">
+                      <h4>{project.name || project.title || "Untitled Project"}</h4>
+                      <p>
+                        {project.category || "General"} • Lead:{" "}
+                        <strong>{project.lead || "Unassigned"}</strong>
+                        {project.deadline ? ` • Due ${project.deadline}` : ""}
+                      </p>
+                    </div>
 
-                  <div className="project-progress-box">
-                    <div className="progress-meta">
-                      <span
-                        className={`status-badge ${
-                          isCompleted ? "status-completed" : "status-progress"
-                        }`}
-                      >
-                        {project.status || (isCompleted ? "Completed" : "In Progress")}
-                      </span>
-                      <span className="progress-percent">{pct}%</span>
-                    </div>
-                    <div className="progress-bar-bg">
-                      <div
-                        className={`progress-bar-fill ${
-                          isCompleted ? "fill-green" : "fill-blue"
-                        }`}
-                        style={{ width: `${pct}%` }}
-                      ></div>
+                    <div className="project-progress-box">
+                      <div className="progress-meta">
+                        <span
+                          className={`status-badge ${
+                            isCompleted ? "status-completed" : "status-progress"
+                          }`}
+                        >
+                          {project.status || (isCompleted ? "Completed" : "In Progress")}
+                        </span>
+                        <span className="progress-percent">{pct}%</span>
+                      </div>
+                      <div className="progress-bar-bg">
+                        <div
+                          className={`progress-bar-fill ${
+                            isCompleted ? "fill-green" : "fill-blue"
+                          }`}
+                          style={{ width: `${pct}%` }}
+                        ></div>
+                      </div>
                     </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        {/* Recent Activity */}
-        <div className="dashboard-card">
-          <div className="card-header">
-            <h3>Team Activity</h3>
-            <Link to="/team" className="view-all-link">
-              Team →
-            </Link>
+        <div className="dashboard-panel">
+          <div className="panel-header">
+            <h3>Recent Activity</h3>
           </div>
-
-          <div className="activity-list">
+          <ul className="activity-list">
             {recentActivities.map((act) => (
-              <div key={act.id} className="activity-item">
-                <div className="activity-dot"></div>
-                <div className="activity-content">
-                  <p>
-                    <strong>{act.user}</strong> {act.action}
-                  </p>
-                  <span>{act.time}</span>
+              <li key={act.id} className="activity-item">
+                <div>
+                  <strong>{act.user}</strong> {act.action}
                 </div>
-              </div>
+                <small>{act.time}</small>
+              </li>
             ))}
-          </div>
+          </ul>
         </div>
       </div>
     </div>

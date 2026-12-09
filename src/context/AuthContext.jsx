@@ -1,4 +1,10 @@
-import React, { createContext, useCallback, useContext, useMemo, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+} from "react";
 import { authService } from "../services/authService";
 import { hasPermission, ROLES } from "../utils/permissions";
 
@@ -59,6 +65,19 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
+  const updateProfile = useCallback((updatedFields = {}) => {
+    setUser((prev) => {
+      if (!prev) return prev;
+      const nextUser = { ...prev, ...updatedFields };
+      try {
+        localStorage.setItem("workpulse_user", JSON.stringify(nextUser));
+      } catch {
+        // Ignore storage errors
+      }
+      return nextUser;
+    });
+  }, []);
+
   const logout = useCallback(async () => {
     setAuthLoading(true);
     setAuthError(null);
@@ -86,11 +105,22 @@ export function AuthProvider({ children }) {
       authError,
       login,
       register,
+      updateProfile,
       logout,
       can,
       clearAuthError,
     }),
-    [user, authLoading, authError, login, register, logout, can, clearAuthError]
+    [
+      user,
+      authLoading,
+      authError,
+      login,
+      register,
+      updateProfile,
+      logout,
+      can,
+      clearAuthError,
+    ]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
@@ -103,3 +133,5 @@ export function useAuth() {
   }
   return ctx;
 }
+
+export default AuthContext;
