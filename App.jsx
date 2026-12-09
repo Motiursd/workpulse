@@ -1,4 +1,4 @@
- import React from "react";
+import React from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 
 import { ThemeProvider } from "./context/ThemeContext";
@@ -17,6 +17,7 @@ import Calendar from "./pages/Calendar";
 import Settings from "./pages/Settings";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
+import "./styles/global.css";
 
 function PublicOnlyRoute({ children }) {
   const { isAuthenticated } = useAuth();
