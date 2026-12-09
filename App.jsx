@@ -1,14 +1,137 @@
- 
  import React from "react";
-import Dashboard from "./pages/Dashboard";
-import DashboardLayout from "./layouts/DashboardLayout";
-import "./styles/global.css";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+
+import { ThemeProvider } from "./context/ThemeContext";
+import { ToastProvider } from "./context/ToastContext";
+import { AuthProvider, useAuth } from "./context/AuthContext";
+import { AppProvider } from "./context/AppContext";
+
+import ProtectedRoute from "./components/ProtectedRoute";
+import Navbar from "./components/Navbar";
+import Sidebar from "./components/Sidebar";
+import DashboardLayout from "./components/DashboardLayout";
+import Projects from "./pages/Projects";
+import Tasks from "./pages/Tasks";
+import Team from "./pages/Team";
+import Calendar from "./pages/Calendar";
+import Settings from "./pages/Settings";
+import Login from "./pages/Login";
+import Register from "./pages/Register";
+
+function PublicOnlyRoute({ children }) {
+  const { isAuthenticated } = useAuth();
+  if (isAuthenticated) {
+    return <Navigate to="/" replace />;
+  }
+  return children;
+}
+
+function WorkspaceShell({ children }) {
+  return (
+    <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
+      <Navbar />
+
+      <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
+        <Sidebar />
+
+        <main style={{ flex: 1, minWidth: 0, backgroundColor: "#f8fafc" }}>
+          {children}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+function ProtectedWorkspace({ children }) {
+  return (
+    <ProtectedRoute>
+      <WorkspaceShell>{children}</WorkspaceShell>
+    </ProtectedRoute>
+  );
+}
 
 function App() {
   return (
-    <DashboardLayout>
-      <Dashboard />
-    </DashboardLayout>
+    <ThemeProvider>
+      <ToastProvider>
+        <AuthProvider>
+          <AppProvider>
+            <BrowserRouter>
+              <Routes>
+                <Route
+                  path="/login"
+                  element={
+                    <PublicOnlyRoute>
+                      <Login />
+                    </PublicOnlyRoute>
+                  }
+                />
+                <Route
+                  path="/register"
+                  element={
+                    <PublicOnlyRoute>
+                      <Register />
+                    </PublicOnlyRoute>
+                  }
+                />
+
+                <Route
+                  path="/"
+                  element={
+                    <ProtectedWorkspace>
+                      <DashboardLayout />
+                    </ProtectedWorkspace>
+                  }
+                />
+                <Route path="/dashboard" element={<Navigate to="/" replace />} />
+                <Route
+                  path="/projects"
+                  element={
+                    <ProtectedWorkspace>
+                      <Projects />
+                    </ProtectedWorkspace>
+                  }
+                />
+                <Route
+                  path="/tasks"
+                  element={
+                    <ProtectedWorkspace>
+                      <Tasks />
+                    </ProtectedWorkspace>
+                  }
+                />
+                <Route
+                  path="/team"
+                  element={
+                    <ProtectedWorkspace>
+                      <Team />
+                    </ProtectedWorkspace>
+                  }
+                />
+                <Route
+                  path="/calendar"
+                  element={
+                    <ProtectedWorkspace>
+                      <Calendar />
+                    </ProtectedWorkspace>
+                  }
+                />
+                <Route
+                  path="/settings"
+                  element={
+                    <ProtectedWorkspace>
+                      <Settings />
+                    </ProtectedWorkspace>
+                  }
+                />
+
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </BrowserRouter>
+          </AppProvider>
+        </AuthProvider>
+      </ToastProvider>
+    </ThemeProvider>
   );
 }
 
