@@ -1,154 +1,119 @@
-import React from "react";
-import { Link } from "react-router-dom";
-import "../styles/dashboard.css";
+import React from 'react';
+import { useAuth } from '../context/AuthContext';
+import { useApp } from '../context/AppContext';
 
-const Dashboard = () => {
-  const stats = [
-    { label: "Total Projects", value: 12, trend: "+2 this month", color: "blue" },
-    { label: "Total Tasks", value: 48, trend: "+8 this week", color: "indigo" },
-    { label: "Completed Tasks", value: 32, trend: "66.7% done", color: "green" },
-    { label: "Pending Tasks", value: 16, trend: "4 due soon", color: "amber" },
-  ];
+function Dashboard() {
+  const { user, isAuthenticated, logout } = useAuth();
+  const { projects, tasks, team, searchQuery, setSearchQuery } = useApp();
 
-  const recentProjects = [
-    {
-      id: 1,
-      name: "Website Development",
-      category: "Web Development",
-      status: "In Progress",
-      progress: 75,
-      deadline: "Dec 15, 2026",
-      lead: "Motiur",
-    },
-    {
-      id: 2,
-      name: "Mobile App Design",
-      category: "UI/UX Design",
-      status: "In Progress",
-      progress: 45,
-      deadline: "Dec 22, 2026",
-      lead: "Estiak",
-    },
-    {
-      id: 3,
-      name: "Database Management",
-      category: "Backend & DB",
-      status: "Completed",
-      progress: 100,
-      deadline: "Dec 01, 2026",
-      lead: "Motiur",
-    },
-  ];
+  const filteredProjects = projects.filter((project) =>
+    project.name.toLowerCase().includes(searchQuery.toLowerCase())
+  );
 
-  const recentActivities = [
-    { id: 1, user: "Motiur", action: "merged PR #1 into develop", time: "15 mins ago" },
-    { id: 2, user: "Estiak", action: "reviewed layout & sidebar updates", time: "1 hour ago" },
-    { id: 3, user: "Motiur", action: "completed Database Management milestone", time: "Yesterday" },
-  ];
+  const completedTasksCount = tasks.filter(
+    (task) => task.status?.toLowerCase() === 'done' || task.status?.toLowerCase() === 'shipped'
+  ).length;
 
   return (
-    <div className="dashboard-container">
-      {/* Header */}
-      <div className="dashboard-header">
+    <div style={{ padding: '20px' }}>
+      {/* Header / Welcome Section */}
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: '12px',
+          flexWrap: 'wrap',
+          marginBottom: '20px',
+        }}
+      >
         <div>
-          <h1>Dashboard</h1>
-          <p className="dashboard-subtitle">
-            Welcome back! Here is an overview of your team&apos;s workspace and project progress.
+          <h1 style={{ margin: 0 }}>WorkPulse Dashboard</h1>
+          <p style={{ margin: '4px 0 0' }}>
+            {isAuthenticated
+              ? `Welcome back, ${user.name} (${user.role || 'Member'})`
+              : 'Welcome to WorkPulse — sign in to manage your workspace'}
           </p>
         </div>
-        <div className="dashboard-actions">
-          <Link to="/tasks" className="btn-secondary">
-            View Tasks
-          </Link>
-          <Link to="/projects" className="btn-primary">
-            + Create Project
-          </Link>
+
+        {isAuthenticated && (
+          <button
+            type="button"
+            onClick={logout}
+            style={{
+              padding: '8px 14px',
+              borderRadius: '6px',
+              border: 'none',
+              cursor: 'pointer',
+            }}
+          >
+            Logout
+          </button>
+        )}
+      </div>
+
+      {/* Summary Cards */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+          gap: '12px',
+          marginBottom: '24px',
+        }}
+      >
+        <div style={{ padding: '14px', border: '1px solid #ddd', borderRadius: '8px' }}>
+          <small>Total Projects</small>
+          <h2 style={{ margin: '6px 0 0' }}>{projects.length}</h2>
+        </div>
+
+        <div style={{ padding: '14px', border: '1px solid #ddd', borderRadius: '8px' }}>
+          <small>Completed Tasks</small>
+          <h2 style={{ margin: '6px 0 0' }}>
+            {completedTasksCount} / {tasks.length}
+          </h2>
+        </div>
+
+        <div style={{ padding: '14px', border: '1px solid #ddd', borderRadius: '8px' }}>
+          <small>Team Members</small>
+          <h2 style={{ margin: '6px 0 0' }}>{team.length}</h2>
         </div>
       </div>
 
-      {/* KPI Cards */}
-      <div className="stats-grid">
-        {stats.map((item, index) => (
-          <div key={index} className={`stat-card stat-${item.color}`}>
-            <span className="stat-label">{item.label}</span>
-            <h2 className="stat-value">{item.value}</h2>
-            <span className="stat-trend">{item.trend}</span>
-          </div>
-        ))}
+      {/* Search Filter */}
+      <div style={{ marginBottom: '20px' }}>
+        <input
+          type="text"
+          placeholder="Search projects..."
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          style={{
+            padding: '8px 12px',
+            width: '100%',
+            maxWidth: '320px',
+            borderRadius: '6px',
+            border: '1px solid #ccc',
+          }}
+        />
       </div>
 
-      {/* Main Content Grid */}
-      <div className="dashboard-main-grid">
-        {/* Recent Projects */}
-        <div className="dashboard-card">
-          <div className="card-header">
-            <h3>Recent Projects</h3>
-            <Link to="/projects" className="view-all-link">
-              View All →
-            </Link>
-          </div>
-
-          <div className="project-list">
-            {recentProjects.map((project) => (
-              <div key={project.id} className="project-item">
-                <div className="project-info">
-                  <h4>{project.name}</h4>
-                  <p>
-                    {project.category} • Lead: <strong>{project.lead}</strong> • Due {project.deadline}
-                  </p>
-                </div>
-
-                <div className="project-progress-box">
-                  <div className="progress-meta">
-                    <span
-                      className={`status-badge ${
-                        project.status === "Completed" ? "status-completed" : "status-progress"
-                      }`}
-                    >
-                      {project.status}
-                    </span>
-                    <span className="progress-percent">{project.progress}%</span>
-                  </div>
-                  <div className="progress-bar-bg">
-                    <div
-                      className={`progress-bar-fill ${
-                        project.status === "Completed" ? "fill-green" : "fill-blue"
-                      }`}
-                      style={{ width: `${project.progress}%` }}
-                    ></div>
-                  </div>
-                </div>
-              </div>
+      {/* Projects List */}
+      <div>
+        <h3>Projects</h3>
+        {filteredProjects.length === 0 ? (
+          <p>No matching projects found.</p>
+        ) : (
+          <ul>
+            {filteredProjects.map((project) => (
+              <li key={project.id} style={{ marginBottom: '8px' }}>
+                <strong>{project.name}</strong> — {project.category} ({project.progress}% ·{' '}
+                {project.status})
+              </li>
             ))}
-          </div>
-        </div>
-
-        {/* Recent Activity */}
-        <div className="dashboard-card">
-          <div className="card-header">
-            <h3>Team Activity</h3>
-            <Link to="/team" className="view-all-link">
-              Team →
-            </Link>
-          </div>
-
-          <div className="activity-list">
-            {recentActivities.map((act) => (
-              <div key={act.id} className="activity-item">
-                <div className="activity-dot"></div>
-                <div className="activity-content">
-                  <p>
-                    <strong>{act.user}</strong> {act.action}
-                  </p>
-                  <span>{act.time}</span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
+          </ul>
+        )}
       </div>
     </div>
   );
-};
+}
 
 export default Dashboard;
