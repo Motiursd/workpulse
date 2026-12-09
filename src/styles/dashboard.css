@@ -1,9 +1,53 @@
-.dashboard-container {
-  padding: 24px;
-  max-width: 1280px;
-  margin: 0 auto;
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
 }
 
+html,
+body {
+  margin: 0;
+  padding: 0;
+  overflow-x: hidden;
+}
+
+body {
+  font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background-color: #f5f7fb;
+  color: #1e293b;
+  line-height: 1.5;
+}
+
+.app-layout {
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+.main-layout {
+  display: flex;
+  min-height: 100vh;
+  width: 100%;
+  min-width: 0;
+}
+
+.main-content {
+  flex: 1;
+  min-width: 0;
+  padding: 24px;
+}
+
+/* Dashboard Wrapper & Header */
+.dashboard,
+.dashboard-container {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 24px;
+}
+
+.dashboard-heading,
 .dashboard-header {
   display: flex;
   justify-content: space-between;
@@ -13,13 +57,22 @@
   margin-bottom: 24px;
 }
 
+.dashboard-heading__text,
+.dashboard-header > div:first-child {
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.dashboard h1,
 .dashboard-header h1 {
-  font-size: 26px;
+  font-size: clamp(1.375rem, 2.2vw, 1.75rem);
   font-weight: 700;
   color: #0f172a;
   margin: 0 0 4px 0;
+  line-height: 1.25;
 }
 
+.dashboard .dashboard-heading__text p,
 .dashboard-subtitle {
   color: #64748b;
   font-size: 14px;
@@ -28,26 +81,39 @@
 
 .dashboard-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
+.create-project-btn,
 .btn-primary {
-  background: #2563eb;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background-color: #2563eb;
   color: #ffffff;
+  border: none;
   padding: 10px 16px;
   border-radius: 8px;
   text-decoration: none;
   font-size: 14px;
   font-weight: 600;
-  transition: background 0.2s;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.2s ease, transform 0.15s ease;
 }
 
+.create-project-btn:hover,
 .btn-primary:hover {
-  background: #1d4ed8;
+  background-color: #1d4ed8;
 }
 
 .btn-secondary {
-  background: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background-color: #ffffff;
   color: #334155;
   border: 1px solid #cbd5e1;
   padding: 10px 16px;
@@ -55,42 +121,53 @@
   text-decoration: none;
   font-size: 14px;
   font-weight: 600;
-  transition: background 0.2s;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.2s ease;
 }
 
 .btn-secondary:hover {
-  background: #f8fafc;
+  background-color: #f8fafc;
 }
 
-
+/* Stats Grid */
+.stats-container,
 .stats-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 16px;
   margin-bottom: 24px;
 }
 
 .stat-card {
-  background: #ffffff;
+  background-color: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 12px;
   padding: 20px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
 }
 
-.stat-label {
+.stat-card__label,
+.stat-label,
+.stat-card h3 {
   font-size: 13px;
   font-weight: 500;
   color: #64748b;
+  margin: 0;
 }
 
-.stat-value {
-  font-size: 30px;
+.stat-card__value,
+.stat-value,
+.stat-card h2 {
+  font-size: clamp(1.5rem, 2.5vw, 1.875rem);
   font-weight: 700;
+  color: #2563eb;
   margin: 0;
+  line-height: 1.2;
 }
 
 .stat-blue .stat-value { color: #2563eb; }
@@ -101,38 +178,39 @@
 .stat-trend {
   font-size: 12px;
   color: #64748b;
+  margin: 0;
 }
 
-
+/* Main Dashboard Grid & Cards */
 .dashboard-main-grid {
   display: grid;
-  grid-template-columns: 2fr 1fr;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   gap: 20px;
 }
 
-@media (max-width: 900px) {
-  .dashboard-main-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
+.recent-projects,
 .dashboard-card {
-  background: #ffffff;
+  background-color: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 12px;
   padding: 20px;
+  min-width: 0;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
 }
 
+.section-heading,
 .card-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
   margin-bottom: 16px;
   padding-bottom: 12px;
   border-bottom: 1px solid #f1f5f9;
 }
 
+.section-heading h2,
 .card-header h3 {
   font-size: 16px;
   font-weight: 600;
@@ -147,11 +225,15 @@
   text-decoration: none;
 }
 
+.view-all-link:hover {
+  text-decoration: underline;
+}
 
+/* Projects List */
 .project-list {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 
 .project-item {
@@ -162,14 +244,22 @@
   padding: 14px;
   border: 1px solid #f1f5f9;
   border-radius: 10px;
-  background: #f8fafc;
+  background-color: #f8fafc;
+  min-width: 0;
 }
 
+.project-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.project-info h3,
 .project-info h4 {
   font-size: 15px;
   font-weight: 600;
   color: #0f172a;
   margin: 0 0 4px 0;
+  overflow-wrap: anywhere;
 }
 
 .project-info p {
@@ -178,15 +268,24 @@
   margin: 0;
 }
 
+.project-progress,
 .project-progress-box {
-  min-width: 170px;
+  min-width: 180px;
+  max-width: 240px;
+  width: 100%;
+  flex-shrink: 0;
 }
 
+.progress-label,
 .progress-meta {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #334155;
 }
 
 .status-badge {
@@ -197,38 +296,36 @@
 }
 
 .status-progress {
-  background: #dbeafe;
+  background-color: #dbeafe;
   color: #1d4ed8;
 }
 
 .status-completed {
-  background: #dcfce7;
+  background-color: #dcfce7;
   color: #15803d;
 }
 
-.progress-percent {
-  font-size: 12px;
-  font-weight: 600;
-  color: #334155;
-}
-
+.progress-bar,
 .progress-bar-bg {
   width: 100%;
-  height: 7px;
-  background: #e2e8f0;
+  height: 8px;
+  background-color: #e2e8f0;
   border-radius: 999px;
   overflow: hidden;
 }
 
+.progress-fill,
 .progress-bar-fill {
   height: 100%;
+  background-color: #2563eb;
   border-radius: 999px;
+  transition: width 0.25s ease;
 }
 
-.fill-blue { background: #2563eb; }
-.fill-green { background: #16a34a; }
+.fill-blue { background-color: #2563eb; }
+.fill-green { background-color: #16a34a; }
 
-
+/* Activity Feed */
 .activity-list {
   display: flex;
   flex-direction: column;
@@ -239,24 +336,83 @@
   display: flex;
   align-items: flex-start;
   gap: 10px;
+  min-width: 0;
 }
 
 .activity-dot {
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background: #2563eb;
+  background-color: #2563eb;
   margin-top: 5px;
   flex-shrink: 0;
+}
+
+.activity-content {
+  min-width: 0;
+  flex: 1;
 }
 
 .activity-content p {
   font-size: 13px;
   color: #334155;
   margin: 0 0 2px 0;
+  overflow-wrap: anywhere;
 }
 
 .activity-content span {
   font-size: 11px;
   color: #94a3b8;
+}
+
+/* Tablet Breakpoints */
+@media (max-width: 1024px) {
+  .stats-container,
+  .stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dashboard-main-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Mobile Breakpoints */
+@media (max-width: 640px) {
+  .main-content,
+  .dashboard,
+  .dashboard-container {
+    padding: 16px;
+  }
+
+  .stats-container,
+  .stats-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .stat-card,
+  .recent-projects,
+  .dashboard-card {
+    padding: 16px;
+  }
+
+  .project-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .project-progress,
+  .project-progress-box {
+    min-width: 0;
+    max-width: none;
+    width: 100%;
+  }
+
+  .create-project-btn,
+  .btn-primary,
+  .btn-secondary {
+    width: 100%;
+  }
 }

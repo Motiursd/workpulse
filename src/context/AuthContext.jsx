@@ -1,99 +1,135 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+} from "react";
+import { authService } from "../services/authService";
+import { hasPermission, ROLES } from "../utils/permissions";
 
 const AuthContext = createContext(null);
 
-const STORAGE_KEY = 'workpulse_user';
+function normalizeErrorMessage(err, fallback = "Authentication request failed.") {
+  if (!err) return fallback;
+  if (typeof err === "string") return err;
+  return err.message || fallback;
+}
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      return saved ? JSON.parse(saved) : null;
+      return authService.getCurrentUser();
     } catch {
       return null;
     }
   });
-
+  const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState(null);
 
-  useEffect(() => {
-    try {
-      if (user) {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(user));
-      } else {
-        localStorage.removeItem(STORAGE_KEY);
-      }
-    } catch {
-      // ignore storage errors
-    }
-  }, [user]);
-
-  const login = async (credentials = {}) => {
-    try {
-      setAuthError(null);
-      const email = (credentials.email || '').trim();
-      const loggedInUser = {
-        name:
-          (credentials.name || '').trim() ||
-          (email ? email.split('@')[0] : 'WorkPulse User'),
-        email,
-        role: credentials.role || 'Member',
-      };
-      setUser(loggedInUser);
-      return loggedInUser;
-    } catch (err) {
-      setAuthError('Failed to sign in');
-      throw err;
-    }
-  };
-
-  const register = async (data = {}) => {
-    try {
-      setAuthError(null);
-      const email = (data.email || '').trim();
-      const newUser = {
-        name: (data.name || '').trim() || 'New Member',
-        email,
-        role: data.role || 'Member',
-      };
-      setUser(newUser);
-      return newUser;
-    } catch (err) {
-      setAuthError('Failed to register');
-      throw err;
-    }
-  };
-
-  const updateProfile = (updatedFields = {}) => {
-    setUser((prev) => (prev ? { ...prev, ...updatedFields } : prev));
-  };
-
-  const logout = () => {
+  const clearAuthError = useCallback(() => {
     setAuthError(null);
-    setUser(null);
-  };
+  }, []);
 
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        isAuthenticated: Boolean(user),
-        authError,
-        login,
-        register,
-        updateProfile,
-        logout,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
+  const login = useCallback(async (credentials) => {
+    setAuthLoading(true);
+    setAuthError(null);
+    try {
+      const data = await authService.login(credentials);
+      const nextUser = data?.user ?? authService.getCurrentUser() ?? null;
+      setUser(nextUser);
+      return data;
+    } catch (err) {
+      const message = normalizeErrorMessage(err, "Unable to sign in.");
+      setAuthError(message);
+      throw new Error(message);
+    } finally {
+      setAuthLoading(false);
+    }
+  }, []);
+
+  const register = useCallback(async (userData) => {
+    setAuthLoading(true);
+    setAuthError(null);
+    try {
+      const data = await authService.register(userData);
+      const nextUser = data?.user ?? authService.getCurrentUser() ?? null;
+      setUser(nextUser);
+      return data;
+    } catch (err) {
+      const message = normalizeErrorMessage(err, "Unable to create account.");
+      setAuthError(message);
+      throw new Error(message);
+    } finally {
+      setAuthLoading(false);
+    }
+  }, []);
+
+  const updateProfile = useCallback((updatedFields = {}) => {
+    setUser((prev) => {
+      if (!prev) return prev;
+      const nextUser = { ...prev, ...updatedFields };
+      try {
+        localStorage.setItem("workpulse_user", JSON.stringify(nextUser));
+      } catch {
+        // Ignore storage errors
+      }
+      return nextUser;
+    });
+  }, []);
+
+  const logout = useCallback(async () => {
+    setAuthLoading(true);
+    setAuthError(null);
+    try {
+      await authService.logout();
+    } catch (err) {
+      setAuthError(normalizeErrorMessage(err, "Signed out locally with warnings."));
+    } finally {
+      setUser(null);
+      setAuthLoading(false);
+    }
+  }, []);
+
+  const can = useCallback(
+    (permission) => hasPermission(user?.role || ROLES.MEMBER, permission),
+    [user?.role]
   );
+
+  const value = useMemo(
+    () => ({
+      user,
+      role: user?.role || ROLES.MEMBER,
+      isAuthenticated: Boolean(user),
+      authLoading,
+      authError,
+      login,
+      register,
+      updateProfile,
+      logout,
+      can,
+      clearAuthError,
+    }),
+    [
+      user,
+      authLoading,
+      authError,
+      login,
+      register,
+      updateProfile,
+      logout,
+      can,
+      clearAuthError,
+    ]
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {
   const ctx = useContext(AuthContext);
   if (!ctx) {
-    throw new Error('useAuth must be used inside an AuthProvider');
+    throw new Error("useAuth must be used inside AuthProvider");
   }
   return ctx;
 }

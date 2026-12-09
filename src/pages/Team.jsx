@@ -1,35 +1,8 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import "../styles/dashboard.css";
-
-const initialMembers = [
-  {
-    id: 1,
-    name: "Motiur Rahman",
-    email: "motiur@workpulse.dev",
-    role: "Frontend & Full-Stack Lead",
-    department: "Engineering",
-    status: "Active",
-    activeTasks: 4,
-  },
-  {
-    id: 2,
-    name: "Estiak Ahmed",
-    email: "estiak@workpulse.dev",
-    role: "UI/UX & Frontend Developer",
-    department: "Design & UI",
-    status: "Active",
-    activeTasks: 2,
-  },
-  {
-    id: 3,
-    name: "Nafis Chowdhury",
-    email: "nafis@workpulse.dev",
-    role: "QA & Documentation Specialist",
-    department: "Quality & Ops",
-    status: "On Leave",
-    activeTasks: 1,
-  },
-];
+import { useApp } from "../context/AppContext";
+import { useToast } from "../context/ToastContext";
+import ConfirmDialog from "../components/ConfirmDialog";
 
 const emptyMemberForm = {
   name: "",
@@ -40,69 +13,123 @@ const emptyMemberForm = {
 };
 
 const Team = () => {
-  const [members, setMembers] = useState(initialMembers);
+  const {
+    teamMembers,
+    workspaceSettings,
+    addTeamMember,
+    toggleTeamMemberStatus,
+    removeTeamMember,
+  } = useApp();
+  const { showToast } = useToast();
+
+  const members = Array.isArray(teamMembers) ? teamMembers : [];
+  const compactCards = Boolean(workspaceSettings?.compactCards);
+
   const [searchTerm, setSearchTerm] = useState("");
   const [roleFilter, setRoleFilter] = useState("All");
   const [statusFilter, setStatusFilter] = useState("All");
   const [showForm, setShowForm] = useState(false);
+  const [pendingRemoveMember, setPendingRemoveMember] = useState(null);
   const [formData, setFormData] = useState(emptyMemberForm);
 
-  const handleAddMember = (e) => {
+  const handleAddMember = async (e) => {
     e.preventDefault();
     if (!formData.name.trim() || !formData.email.trim()) return;
 
-    const newMember = {
-      id: Date.now(),
+    const payload = {
       name: formData.name.trim(),
       email: formData.email.trim(),
-      role: formData.role,
-      department: formData.department,
-      status: formData.status,
+      role: formData.role.trim() || "Member",
+      department: formData.department.trim() || "General",
+      status: formData.status === "On Leave" ? "On Leave" : "Active",
       activeTasks: 0,
     };
 
-    setMembers((prev) => [...prev, newMember]);
-    setFormData(emptyMemberForm);
-    setShowForm(false);
+    try {
+      if (typeof addTeamMember === "function") {
+        await addTeamMember(payload);
+      }
+      setFormData(emptyMemberForm);
+      setShowForm(false);
+      showToast(`${payload.name} added to team.`, "info");
+    } catch (err) {
+      showToast(err?.message || "Failed to add team member.", "error");
+    }
   };
 
-  const handleToggleStatus = (id) => {
-    setMembers((prev) =>
-      prev.map((member) => {
-        if (member.id !== id) return member;
-        return {
-          ...member,
-          status: member.status === "Active" ? "On Leave" : "Active",
-        };
-      })
+  const handleToggleStatus = async (member) => {
+    if (!member) return;
+    const nextStatus = member.status === "Active" ? "On Leave" : "Active";
+    try {
+      if (typeof toggleTeamMemberStatus === "function") {
+        await toggleTeamMemberStatus(member.id);
+      }
+      showToast(`${member.name} is now ${nextStatus}.`, "info");
+    } catch (err) {
+      showToast(err?.message || "Failed to update status.", "error");
+    }
+  };
+
+  const requestRemoveMember = (member) => {
+    if (!member) return;
+    setPendingRemoveMember(member);
+  };
+
+  const handleConfirmRemoveMember = async () => {
+    if (!pendingRemoveMember) return;
+    const target = pendingRemoveMember;
+
+    try {
+      if (typeof removeTeamMember === "function") {
+        await removeTeamMember(target.id);
+      }
+      setPendingRemoveMember(null);
+      showToast(`${target.name || "Member"} removed from team.`, "info");
+    } catch (err) {
+      showToast(err?.message || "Failed to remove member.", "error");
+    }
+  };
+
+  const handleResetFilters = () => {
+    setSearchTerm("");
+    setRoleFilter("All");
+    setStatusFilter("All");
+  };
+
+  const roles = useMemo(() => {
+    const uniqueRoles = new Set(
+      members.map((m) => m.role).filter(Boolean)
     );
-  };
+    return ["All", ...uniqueRoles];
+  }, [members]);
 
-  const handleRemoveMember = (id) => {
-    setMembers((prev) => prev.filter((member) => member.id !== id));
-  };
+  const hasActiveFilters =
+    Boolean(searchTerm.trim()) || roleFilter !== "All" || statusFilter !== "All";
 
-  const roles = ["All", ...new Set(members.map((m) => m.role))];
+  const filteredMembers = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return members.filter((member) => {
+      if (!member) return false;
+      const matchesSearch =
+        !q ||
+        (member.name || "").toLowerCase().includes(q) ||
+        (member.email || "").toLowerCase().includes(q) ||
+        (member.department || "").toLowerCase().includes(q) ||
+        (member.role || "").toLowerCase().includes(q);
 
-  const filteredMembers = members.filter((member) => {
-    const matchesSearch =
-      member.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      member.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      member.department.toLowerCase().includes(searchTerm.toLowerCase());
+      const matchesRole = roleFilter === "All" || member.role === roleFilter;
+      const matchesStatus =
+        statusFilter === "All" || member.status === statusFilter;
 
-    const matchesRole = roleFilter === "All" || member.role === roleFilter;
-    const matchesStatus =
-      statusFilter === "All" || member.status === statusFilter;
-
-    return matchesSearch && matchesRole && matchesStatus;
-  });
+      return matchesSearch && matchesRole && matchesStatus;
+    });
+  }, [members, searchTerm, roleFilter, statusFilter]);
 
   const activeCount = members.filter((m) => m.status === "Active").length;
   const onLeaveCount = members.filter((m) => m.status === "On Leave").length;
 
   return (
     <div className="dashboard-container">
-      {/* Header */}
       <div className="dashboard-header">
         <div>
           <h1>Team</h1>
@@ -121,7 +148,6 @@ const Team = () => {
         </div>
       </div>
 
-      {/* Summary Cards */}
       <div className="stats-grid">
         <div className="stat-card">
           <span className="stat-label">Total Members</span>
@@ -142,7 +168,6 @@ const Team = () => {
         </div>
       </div>
 
-      {/* Add Member Form */}
       {showForm && (
         <div className="dashboard-card" style={{ marginBottom: "20px" }}>
           <div className="card-header">
@@ -226,7 +251,6 @@ const Team = () => {
         </div>
       )}
 
-      {/* Filter & Team Directory */}
       <div className="dashboard-card">
         <div
           style={{
@@ -268,7 +292,7 @@ const Team = () => {
             ))}
           </select>
 
-          <div style={{ display: "flex", gap: "8px" }}>
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
             {["All", "Active", "On Leave"].map((status) => (
               <button
                 key={status}
@@ -279,54 +303,94 @@ const Team = () => {
                 {status}
               </button>
             ))}
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={handleResetFilters}
+              >
+                Reset
+              </button>
+            )}
           </div>
         </div>
 
-        <div className="project-list">
+        <div
+          className="project-list"
+          style={{ gap: compactCards ? "8px" : "12px" }}
+        >
           {filteredMembers.length === 0 ? (
             <p className="dashboard-subtitle">No team members match the selected filters.</p>
           ) : (
-            filteredMembers.map((member) => (
-              <div key={member.id} className="project-item">
-                <div className="project-info">
-                  <h4>{member.name}</h4>
-                  <p>
-                    {member.role} • <strong>{member.department}</strong> • {member.email} • Active
-                    Tasks: <strong>{member.activeTasks}</strong>
-                  </p>
+            filteredMembers.map((member) => {
+              const displayName = member.name || "Unnamed Member";
+              const displayRole = member.role || "Member";
+              const displayDept = member.department || "General";
+              const displayEmail = member.email || "";
+              const taskCount = Number(member.activeTasks ?? 0);
+              const isActive = member.status === "Active";
+
+              return (
+                <div
+                  key={member.id}
+                  className="project-item"
+                  style={compactCards ? { padding: "10px 14px" } : undefined}
+                >
+                  <div className="project-info">
+                    <h4>{displayName}</h4>
+                    <p>
+                      {displayRole} • <strong>{displayDept}</strong>
+                      {displayEmail ? ` • ${displayEmail}` : ""} • Active Tasks:{" "}
+                      <strong>{Number.isNaN(taskCount) ? 0 : taskCount}</strong>
+                    </p>
+                  </div>
+
+                  <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                    <span
+                      className={`status-badge ${
+                        isActive ? "status-completed" : "status-progress"
+                      }`}
+                    >
+                      {isActive ? "Active" : "On Leave"}
+                    </span>
+
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => handleToggleStatus(member)}
+                    >
+                      Toggle Status
+                    </button>
+
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => requestRemoveMember(member)}
+                      style={{ color: "#dc2626", borderColor: "#fecaca" }}
+                    >
+                      Remove
+                    </button>
+                  </div>
                 </div>
-
-                <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-                  <span
-                    className={`status-badge ${
-                      member.status === "Active" ? "status-completed" : "status-progress"
-                    }`}
-                  >
-                    {member.status}
-                  </span>
-
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => handleToggleStatus(member.id)}
-                  >
-                    Toggle Status
-                  </button>
-
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => handleRemoveMember(member.id)}
-                    style={{ color: "#dc2626", borderColor: "#fecaca" }}
-                  >
-                    Remove
-                  </button>
-                </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </div>
+
+      <ConfirmDialog
+        isOpen={Boolean(pendingRemoveMember)}
+        title="Remove Team Member"
+        message={`Remove "${
+          pendingRemoveMember?.name || "this member"
+        }" from the team? This action cannot be undone.`}
+        confirmLabel="Remove"
+        cancelLabel="Cancel"
+        danger={true}
+        onConfirm={handleConfirmRemoveMember}
+        onCancel={() => setPendingRemoveMember(null)}
+      />
     </div>
   );
 };

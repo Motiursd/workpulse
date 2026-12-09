@@ -1,89 +1,162 @@
-import React, { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import React, { useEffect, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useAuth } from "../context/AuthContext";
+import { useToast } from "../context/ToastContext";
 import "../styles/dashboard.css";
 
-const AUTH_SESSION_KEY = "workpulse_auth_session_v1";
-const REGISTERED_USERS_KEY = "workpulse_registered_users_v1";
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
-function loadRegisteredUsers() {
-  try {
-    const raw = localStorage.getItem(REGISTERED_USERS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
+function validateLoginForm({ email, password }) {
+  const fieldErrors = {};
+  const trimmedEmail = email.trim();
 
-function formatNameFromEmail(email) {
-  const localPart = String(email || "").split("@")[0] || "WorkPulse Member";
-  return (
-    localPart
-      .replace(/[._-]+/g, " ")
-      .replace(/\b\w/g, (ch) => ch.toUpperCase())
-      .trim() || "WorkPulse Member"
-  );
+  if (!trimmedEmail) {
+    fieldErrors.email = "Email address is required.";
+  } else if (!EMAIL_REGEX.test(trimmedEmail)) {
+    fieldErrors.email =
+      "Please enter a valid email address (e.g., name@example.com).";
+  }
+
+  if (!password) {
+    fieldErrors.password = "Password is required.";
+  } else if (password.length < 6) {
+    fieldErrors.password = "Password must be at least 6 characters long.";
+  }
+
+  return fieldErrors;
 }
 
 const Login = () => {
   const navigate = useNavigate();
+  const location = useLocation();
+  const auth = useAuth();
+  const toast = useToast();
+
+  const {
+    login,
+    isAuthenticated,
+    authLoading = false,
+    authError = "",
+    clearAuthError,
+  } = auth || {};
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState("");
+  const [rememberMe, setRememberMe] = useState(true);
+  const [touched, setTouched] = useState({ email: false, password: false });
+  const [errors, setErrors] = useState({});
+  const [formError, setFormError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    if (submitting) return;
+  const isBusy = Boolean(submitting || authLoading);
+  const displayError = formError || authError;
+  const redirectTo = location.state?.from?.pathname || "/";
 
-    const trimmedEmail = email.trim().toLowerCase();
-    if (!trimmedEmail || !EMAIL_REGEX.test(trimmedEmail)) {
-      setError("Please enter a valid email address (e.g., name@example.com).");
-      return;
+  useEffect(() => {
+    if (isAuthenticated) {
+      navigate(redirectTo, { replace: true });
+    }
+  }, [isAuthenticated, navigate, redirectTo]);
+
+  const notifySuccess = (message) => {
+    if (typeof toast?.showToast === "function") {
+      toast.showToast(message, "success");
+    } else if (typeof toast?.success === "function") {
+      toast.success(message);
+    } else if (typeof toast?.addToast === "function") {
+      toast.addToast(message, "success");
+    }
+  };
+
+  const resetExternalErrors = () => {
+    if (formError) setFormError("");
+    if (authError && typeof clearAuthError === "function") {
+      clearAuthError();
+    }
+  };
+
+  const handleFieldChange = (field, value) => {
+    resetExternalErrors();
+
+    if (field === "email") {
+      setEmail(value);
+      if (touched.email || errors.email) {
+        const nextErrors = validateLoginForm({ email: value, password });
+        setErrors((prev) => ({ ...prev, email: nextErrors.email || "" }));
+      }
     }
 
-    if (!password || password.length < 6) {
-      setError("Password must be at least 6 characters long.");
+    if (field === "password") {
+      setPassword(value);
+      if (touched.password || errors.password) {
+        const nextErrors = validateLoginForm({ email, password: value });
+        setErrors((prev) => ({ ...prev, password: nextErrors.password || "" }));
+      }
+    }
+  };
+
+  const handleFieldBlur = (field) => {
+    setTouched((prev) => ({ ...prev, [field]: true }));
+    const nextErrors = validateLoginForm({ email, password });
+    setErrors((prev) => ({ ...prev, [field]: nextErrors[field] || "" }));
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (isBusy) return;
+
+    setTouched({ email: true, password: true });
+    resetExternalErrors();
+
+    const validationErrors = validateLoginForm({ email, password });
+    setErrors(validationErrors);
+
+    if (Object.keys(validationErrors).length > 0) {
       return;
     }
 
     setSubmitting(true);
-    setError("");
 
     try {
-      const users = loadRegisteredUsers();
-      const matchedUser = users.find(
-        (u) => String(u.email || "").trim().toLowerCase() === trimmedEmail
+      const normalizedEmail = email.trim().toLowerCase();
+      const result = await Promise.resolve(
+        login({
+          email: normalizedEmail,
+          password,
+          rememberMe,
+        })
       );
 
-      if (matchedUser && matchedUser.password && matchedUser.password !== password) {
-        setError("Incorrect password for this account.");
+      if (result && result.ok === false) {
+        setFormError(result.error || "Invalid email or password.");
         setSubmitting(false);
         return;
       }
 
-      const displayName = matchedUser?.name || formatNameFromEmail(trimmedEmail);
-
-      const session = {
-        name: displayName,
-        email: trimmedEmail,
-        role: matchedUser?.role || "Frontend & Full-Stack Lead",
-        rememberMe,
-        loggedInAt: new Date().toISOString(),
-      };
-
-      localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(session));
-      navigate("/", { replace: true });
-    } catch {
-      setError("Unable to sign in right now. Please try again.");
+      const userName = result?.user?.name || normalizedEmail.split("@")[0];
+      notifySuccess(`Welcome back, ${userName}!`);
+      navigate(redirectTo, { replace: true });
+    } catch (err) {
+      setFormError(
+        err?.message || "Unable to sign in right now. Please try again."
+      );
       setSubmitting(false);
     }
   };
+
+  const getInputStyle = (hasError) => ({
+    padding: "10px 12px",
+    borderRadius: "8px",
+    border: `1px solid ${hasError ? "#ef4444" : "#cbd5e1"}`,
+    fontSize: "14px",
+    width: "100%",
+    minWidth: 0,
+    boxSizing: "border-box",
+    outline: "none",
+    backgroundColor: "#ffffff",
+    color: "#0f172a",
+  });
 
   return (
     <main
@@ -123,7 +196,13 @@ const Login = () => {
           >
             WorkPulse Workspace
           </div>
-          <h1 style={{ fontSize: "clamp(20px, 5vw, 24px)", margin: 0, color: "#0f172a" }}>
+          <h1
+            style={{
+              fontSize: "clamp(20px, 5vw, 24px)",
+              margin: 0,
+              color: "#0f172a",
+            }}
+          >
             Sign in
           </h1>
           <p className="dashboard-subtitle" style={{ marginTop: "6px" }}>
@@ -131,7 +210,7 @@ const Login = () => {
           </p>
         </header>
 
-        {error && (
+        {displayError && (
           <div
             role="alert"
             style={{
@@ -146,7 +225,7 @@ const Login = () => {
               overflowWrap: "anywhere",
             }}
           >
-            {error}
+            {displayError}
           </div>
         )}
 
@@ -155,7 +234,14 @@ const Login = () => {
           onSubmit={handleSubmit}
           style={{ display: "flex", flexDirection: "column", gap: "14px" }}
         >
-          <div style={{ display: "flex", flexDirection: "column", gap: "6px", minWidth: 0 }}>
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: "6px",
+              minWidth: 0,
+            }}
+          >
             <label
               htmlFor="login-email"
               style={{ fontSize: "13px", fontWeight: 600, color: "#0f172a" }}
@@ -166,27 +252,34 @@ const Login = () => {
               id="login-email"
               name="email"
               type="email"
-              required
               autoComplete="email"
               placeholder="motiur@workpulse.dev"
               value={email}
-              onChange={(e) => {
-                setEmail(e.target.value);
-                if (error) setError("");
-              }}
-              style={{
-                width: "100%",
-                minWidth: 0,
-                boxSizing: "border-box",
-                padding: "10px 12px",
-                borderRadius: "8px",
-                border: "1px solid #cbd5e1",
-                fontSize: "14px",
-              }}
+              aria-invalid={Boolean(errors.email)}
+              aria-describedby={errors.email ? "login-email-error" : undefined}
+              onChange={(e) => handleFieldChange("email", e.target.value)}
+              onBlur={() => handleFieldBlur("email")}
+              style={getInputStyle(Boolean(errors.email))}
             />
+            {errors.email && (
+              <span
+                id="login-email-error"
+                role="alert"
+                style={{ fontSize: "12px", color: "#dc2626" }}
+              >
+                {errors.email}
+              </span>
+            )}
           </div>
 
-          <div style={{ display: "flex", flexDirection: "column", gap: "6px", minWidth: 0 }}>
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: "6px",
+              minWidth: 0,
+            }}
+          >
             <div
               style={{
                 display: "flex",
@@ -204,6 +297,7 @@ const Login = () => {
               <button
                 type="button"
                 onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
                 style={{
                   background: "none",
                   border: "none",
@@ -221,24 +315,26 @@ const Login = () => {
               id="login-password"
               name="password"
               type={showPassword ? "text" : "password"}
-              required
               autoComplete="current-password"
               placeholder="At least 6 characters"
               value={password}
-              onChange={(e) => {
-                setPassword(e.target.value);
-                if (error) setError("");
-              }}
-              style={{
-                width: "100%",
-                minWidth: 0,
-                boxSizing: "border-box",
-                padding: "10px 12px",
-                borderRadius: "8px",
-                border: "1px solid #cbd5e1",
-                fontSize: "14px",
-              }}
+              aria-invalid={Boolean(errors.password)}
+              aria-describedby={
+                errors.password ? "login-password-error" : undefined
+              }
+              onChange={(e) => handleFieldChange("password", e.target.value)}
+              onBlur={() => handleFieldBlur("password")}
+              style={getInputStyle(Boolean(errors.password))}
             />
+            {errors.password && (
+              <span
+                id="login-password-error"
+                role="alert"
+                style={{ fontSize: "12px", color: "#dc2626" }}
+              >
+                {errors.password}
+              </span>
+            )}
           </div>
 
           <label
@@ -263,10 +359,10 @@ const Login = () => {
           <button
             type="submit"
             className="btn-primary"
-            disabled={submitting}
+            disabled={isBusy}
             style={{ width: "100%", padding: "11px 14px", marginTop: "4px" }}
           >
-            {submitting ? "Signing in..." : "Sign In"}
+            {isBusy ? "Signing in..." : "Sign In"}
           </button>
         </form>
 
@@ -287,7 +383,11 @@ const Login = () => {
           <span>New to WorkPulse?</span>
           <Link
             to="/register"
-            style={{ fontWeight: 600, color: "#2563eb", textDecoration: "none" }}
+            style={{
+              fontWeight: 600,
+              color: "#2563eb",
+              textDecoration: "none",
+            }}
           >
             Create an account
           </Link>

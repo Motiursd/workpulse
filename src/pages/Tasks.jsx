@@ -1,108 +1,296 @@
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import "../styles/dashboard.css";
+import { useApp } from "../context/AppContext";
+import { useToast } from "../context/ToastContext";
+import TaskFilterBar from "../components/TaskFilterBar";
+import ConfirmDialog from "../components/ConfirmDialog";
 
-const initialTasks = [
-  {
-    id: 1,
-    title: "Design responsive sidebar & top navbar",
-    project: "Website Development",
-    assignee: "Motiur",
-    priority: "High",
-    status: "Completed",
-    dueDate: "2026-12-06",
-  },
-  {
-    id: 2,
-    title: "Implement project CRUD & filter state",
-    project: "Website Development",
-    assignee: "Motiur",
-    priority: "High",
-    status: "In Progress",
-    dueDate: "2026-12-10",
-  },
-  {
-    id: 3,
-    title: "Create wireframes for mobile task cards",
-    project: "Mobile App Design",
-    assignee: "Estiak",
-    priority: "Medium",
-    status: "Todo",
-    dueDate: "2026-12-14",
-  },
-  {
-    id: 4,
-    title: "Define schema for projects and tasks",
-    project: "Database Management",
-    assignee: "Motiur",
-    priority: "Low",
-    status: "Completed",
-    dueDate: "2026-12-01",
-  },
-];
+const SETTINGS_STORAGE_KEY = "workpulse_workspace_settings_v1";
+const LEGACY_PROJECT_NAMES = new Set([
+  "website development",
+  "mobile app design",
+  "database management",
+]);
 
-const emptyTaskForm = {
+function getWorkspacePrefs() {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return { defaultPriority: "Medium", compactCards: false };
+    const parsed = JSON.parse(raw);
+    return {
+      defaultPriority: ["Low", "Medium", "High"].includes(parsed.defaultPriority)
+        ? parsed.defaultPriority
+        : "Medium",
+      compactCards: Boolean(parsed.compactCards),
+    };
+  } catch {
+    return { defaultPriority: "Medium", compactCards: false };
+  }
+}
+
+const buildEmptyTaskForm = (
+  defaultPriority = "Medium",
+  defaultProject = "WorkPulse Core Platform"
+) => ({
   title: "",
-  project: "Website Development",
-  assignee: "Motiur",
-  priority: "Medium",
+  project: defaultProject,
+  assignee: "Motiur Rahman",
+  priority: defaultPriority,
   status: "Todo",
   dueDate: "2026-12-18",
-};
+});
 
 const statusOrder = ["Todo", "In Progress", "Completed"];
 
+const PRIORITY_RANK = {
+  high: 3,
+  medium: 2,
+  low: 1,
+};
+
+const PRIORITY_STYLES = {
+  High: { bg: "#fef2f2", color: "#b91c1c", border: "#fecaca" },
+  Medium: { bg: "#fffbeb", color: "#b45309", border: "#fde68a" },
+  Low: { bg: "#f1f5f9", color: "#475569", border: "#cbd5e1" },
+};
+
+function matchesStatusFilter(taskStatus, filterValue) {
+  const f = String(filterValue || "all").toLowerCase();
+  if (f === "all") return true;
+  const s = String(taskStatus || "").toLowerCase();
+  if (f === "todo") return s === "todo";
+  if (f === "in-progress") return s === "in progress" || s === "in-progress";
+  if (f === "done") return s === "completed" || s === "done";
+  return true;
+}
+
 const Tasks = () => {
-  const [tasks, setTasks] = useState(initialTasks);
+  const {
+    projects,
+    tasks,
+    teamMembers,
+    loading,
+    error,
+    refreshAll,
+    clearError,
+    addTask,
+    changeTaskStatus,
+    removeTask,
+  } = useApp();
+  const { showToast } = useToast();
+
+  const prefs = useMemo(() => getWorkspacePrefs(), []);
+
+  const primaryProjectName = useMemo(() => {
+    if (Array.isArray(projects) && projects.length > 0 && projects[0]?.name) {
+      return projects[0].name;
+    }
+    return "WorkPulse Core Platform";
+  }, [projects]);
+
+  const resolveTaskProjectName = useMemo(() => {
+    const validNames = new Set(
+      (Array.isArray(projects) ? projects : [])
+        .map((p) => String(p?.name || "").trim())
+        .filter(Boolean)
+    );
+
+    return (rawProject) => {
+      const cleaned = String(rawProject || "").trim();
+      if (!cleaned) return primaryProjectName;
+      if (
+        validNames.size > 0 &&
+        !validNames.has(cleaned) &&
+        LEGACY_PROJECT_NAMES.has(cleaned.toLowerCase())
+      ) {
+        return primaryProjectName;
+      }
+      return cleaned;
+    };
+  }, [projects, primaryProjectName]);
+
   const [searchTerm, setSearchTerm] = useState("");
-  const [statusFilter, setStatusFilter] = useState("All");
-  const [priorityFilter, setPriorityFilter] = useState("All");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [priorityFilter, setPriorityFilter] = useState("all");
+  const [sortBy, setSortBy] = useState("newest");
   const [showForm, setShowForm] = useState(false);
-  const [formData, setFormData] = useState(emptyTaskForm);
+  const [submitting, setSubmitting] = useState(false);
+  const [deletingId, setDeletingId] = useState(null);
+  const [pendingDeleteTask, setPendingDeleteTask] = useState(null);
+  const [localError, setLocalError] = useState(null);
+  const [formData, setFormData] = useState(() =>
+    buildEmptyTaskForm(prefs.defaultPriority, primaryProjectName)
+  );
 
-  const handleCreateTask = (e) => {
+  useEffect(() => {
+    setFormData((prev) => ({
+      ...prev,
+      project:
+        !prev.project || LEGACY_PROJECT_NAMES.has(prev.project.toLowerCase())
+          ? primaryProjectName
+          : prev.project,
+    }));
+  }, [primaryProjectName]);
+
+  const safeTasks = Array.isArray(tasks) ? tasks : [];
+  const displayError = localError || error;
+
+  const handleToggleForm = () => {
+    setLocalError(null);
+    clearError();
+    setShowForm((prev) => {
+      const next = !prev;
+      if (next) {
+        const latestPrefs = getWorkspacePrefs();
+        setFormData(
+          buildEmptyTaskForm(latestPrefs.defaultPriority, primaryProjectName)
+        );
+      }
+      return next;
+    });
+  };
+
+  const handleCreateTask = async (e) => {
     e.preventDefault();
-    if (!formData.title.trim()) return;
+    if (!formData.title.trim() || submitting) return;
 
-    const newTask = {
-      id: Date.now(),
+    const payload = {
       ...formData,
       title: formData.title.trim(),
+      project: formData.project.trim() || primaryProjectName,
+      assignee: formData.assignee.trim() || "Unassigned",
     };
 
-    setTasks((prev) => [newTask, ...prev]);
-    setFormData(emptyTaskForm);
-    setShowForm(false);
+    setSubmitting(true);
+    setLocalError(null);
+    clearError();
+
+    try {
+      await addTask(payload);
+      const latestPrefs = getWorkspacePrefs();
+      setFormData(
+        buildEmptyTaskForm(latestPrefs.defaultPriority, primaryProjectName)
+      );
+      setShowForm(false);
+      showToast("Task created.", "info");
+    } catch (err) {
+      const msg = err?.message || "Failed to create task.";
+      setLocalError(msg);
+      showToast(msg, "error");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleCycleStatus = (id) => {
-    setTasks((prev) =>
-      prev.map((task) => {
-        if (task.id !== id) return task;
-        const currentIndex = statusOrder.indexOf(task.status);
-        const nextStatus = statusOrder[(currentIndex + 1) % statusOrder.length];
-        return { ...task, status: nextStatus };
-      })
-    );
+  const handleCycleStatus = async (task) => {
+    if (!task) return;
+    const currentIndex = statusOrder.indexOf(task.status);
+    const nextStatus = statusOrder[(currentIndex + 1) % statusOrder.length];
+
+    setLocalError(null);
+    clearError();
+
+    try {
+      await changeTaskStatus(task.id, nextStatus);
+      showToast(`Status updated to ${nextStatus}.`, "info");
+    } catch (err) {
+      const msg = err?.message || "Failed to update task status.";
+      setLocalError(msg);
+      showToast(msg, "error");
+    }
   };
 
-  const handleDeleteTask = (id) => {
-    setTasks((prev) => prev.filter((task) => task.id !== id));
+  const requestDeleteTask = (task) => {
+    if (!task || deletingId !== null) return;
+    setPendingDeleteTask(task);
   };
 
-  const filteredTasks = tasks.filter((task) => {
-    const matchesSearch =
-      task.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      task.project.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      task.assignee.toLowerCase().includes(searchTerm.toLowerCase());
+  const handleConfirmDeleteTask = async () => {
+    const target = pendingDeleteTask;
+    if (!target || deletingId !== null) return;
 
-    const matchesStatus =
-      statusFilter === "All" || task.status === statusFilter;
+    setLocalError(null);
+    clearError();
+    setDeletingId(target.id);
 
-    const matchesPriority =
-      priorityFilter === "All" || task.priority === priorityFilter;
+    try {
+      await removeTask(target.id);
+      setPendingDeleteTask(null);
+      showToast("Task deleted.", "info");
+    } catch (err) {
+      const msg = err?.message || "Failed to delete task.";
+      setLocalError(msg);
+      showToast(msg, "error");
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
-    return matchesSearch && matchesStatus && matchesPriority;
-  });
+  const handleResetFilters = () => {
+    setSearchTerm("");
+    setStatusFilter("all");
+    setPriorityFilter("all");
+    setSortBy("newest");
+  };
+
+  const filteredTasks = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    const pFilter = String(priorityFilter || "all").toLowerCase();
+
+    const list = safeTasks.filter((task) => {
+      if (!task) return false;
+      const projectLabel = resolveTaskProjectName(task.project);
+      const matchesSearch =
+        !q ||
+        (task.title || "").toLowerCase().includes(q) ||
+        projectLabel.toLowerCase().includes(q) ||
+        (task.assignee || "").toLowerCase().includes(q);
+
+      const matchesStatus = matchesStatusFilter(task.status, statusFilter);
+
+      const taskP = String(task.priority || "medium").toLowerCase();
+      const matchesPriority = pFilter === "all" || taskP === pFilter;
+
+      return matchesSearch && matchesStatus && matchesPriority;
+    });
+
+    if (sortBy === "priority") {
+      return [...list].sort((a, b) => {
+        const ra = PRIORITY_RANK[String(a.priority || "").toLowerCase()] || 0;
+        const rb = PRIORITY_RANK[String(b.priority || "").toLowerCase()] || 0;
+        return rb - ra;
+      });
+    }
+
+    if (sortBy === "title") {
+      return [...list].sort((a, b) =>
+        String(a.title || "").localeCompare(String(b.title || ""))
+      );
+    }
+
+    return list;
+  }, [
+    safeTasks,
+    searchTerm,
+    statusFilter,
+    priorityFilter,
+    sortBy,
+    resolveTaskProjectName,
+  ]);
+
+  const stats = useMemo(() => {
+    return {
+      total: safeTasks.length,
+      todo: safeTasks.filter((t) => String(t.status).toLowerCase() === "todo")
+        .length,
+      inProgress: safeTasks.filter(
+        (t) => String(t.status).toLowerCase() === "in progress"
+      ).length,
+      completed: safeTasks.filter(
+        (t) => String(t.status).toLowerCase() === "completed"
+      ).length,
+    };
+  }, [safeTasks]);
 
   const getStatusBadgeClass = (status) => {
     if (status === "Completed") return "status-completed";
@@ -110,9 +298,22 @@ const Tasks = () => {
     return "";
   };
 
+  const projectOptions = useMemo(() => {
+    const names = (Array.isArray(projects) ? projects : [])
+      .map((p) => p?.name)
+      .filter(Boolean);
+    return names.length > 0 ? names : [primaryProjectName];
+  }, [projects, primaryProjectName]);
+
+  const memberOptions = useMemo(() => {
+    const names = (Array.isArray(teamMembers) ? teamMembers : [])
+      .map((m) => m?.name)
+      .filter(Boolean);
+    return names.length > 0 ? names : ["Motiur Rahman", "Estiak Ahmed", "Nafis Chowdhury"];
+  }, [teamMembers]);
+
   return (
     <div className="dashboard-container">
-      {/* Header */}
       <div className="dashboard-header">
         <div>
           <h1>Tasks</h1>
@@ -124,14 +325,112 @@ const Tasks = () => {
           <button
             type="button"
             className="btn-primary"
-            onClick={() => setShowForm((prev) => !prev)}
+            onClick={handleToggleForm}
           >
             {showForm ? "Close Form" : "+ Add Task"}
           </button>
         </div>
       </div>
 
-      {/* Create Task Form */}
+      {displayError && (
+        <div
+          className="dashboard-card"
+          style={{
+            marginBottom: "16px",
+            border: "1px solid #fecaca",
+            backgroundColor: "#fef2f2",
+            color: "#b91c1c",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: "12px",
+            flexWrap: "wrap",
+          }}
+        >
+          <span>{displayError}</span>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => {
+              setLocalError(null);
+              refreshAll();
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+          gap: "12px",
+          marginBottom: "18px",
+        }}
+      >
+        <div className="dashboard-card" style={{ padding: "14px 16px" }}>
+          <div style={{ fontSize: "12px", color: "#64748b", fontWeight: 600 }}>
+            Total Tasks
+          </div>
+          <div
+            style={{
+              fontSize: "22px",
+              fontWeight: 700,
+              color: "#0f172a",
+              marginTop: "4px",
+            }}
+          >
+            {loading && safeTasks.length === 0 ? "..." : stats.total}
+          </div>
+        </div>
+        <div className="dashboard-card" style={{ padding: "14px 16px" }}>
+          <div style={{ fontSize: "12px", color: "#64748b", fontWeight: 600 }}>
+            Todo
+          </div>
+          <div
+            style={{
+              fontSize: "22px",
+              fontWeight: 700,
+              color: "#475569",
+              marginTop: "4px",
+            }}
+          >
+            {loading && safeTasks.length === 0 ? "..." : stats.todo}
+          </div>
+        </div>
+        <div className="dashboard-card" style={{ padding: "14px 16px" }}>
+          <div style={{ fontSize: "12px", color: "#64748b", fontWeight: 600 }}>
+            In Progress
+          </div>
+          <div
+            style={{
+              fontSize: "22px",
+              fontWeight: 700,
+              color: "#2563eb",
+              marginTop: "4px",
+            }}
+          >
+            {loading && safeTasks.length === 0 ? "..." : stats.inProgress}
+          </div>
+        </div>
+        <div className="dashboard-card" style={{ padding: "14px 16px" }}>
+          <div style={{ fontSize: "12px", color: "#64748b", fontWeight: 600 }}>
+            Completed
+          </div>
+          <div
+            style={{
+              fontSize: "22px",
+              fontWeight: 700,
+              color: "#16a34a",
+              marginTop: "4px",
+            }}
+          >
+            {loading && safeTasks.length === 0 ? "..." : stats.completed}
+          </div>
+        </div>
+      </div>
+
       {showForm && (
         <div className="dashboard-card" style={{ marginBottom: "20px" }}>
           <div className="card-header">
@@ -147,43 +446,79 @@ const Tasks = () => {
             }}
           >
             <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-              <label style={{ fontSize: "13px", fontWeight: 600 }}>Task Title</label>
+              <label style={{ fontSize: "13px", fontWeight: 600 }}>
+                Task Title
+              </label>
               <input
                 type="text"
                 required
                 placeholder="e.g., Build login form validation"
                 value={formData.title}
-                onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                style={{ padding: "9px 12px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+                onChange={(e) =>
+                  setFormData({ ...formData, title: e.target.value })
+                }
+                style={{
+                  padding: "9px 12px",
+                  borderRadius: "8px",
+                  border: "1px solid #cbd5e1",
+                }}
               />
             </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
               <label style={{ fontSize: "13px", fontWeight: 600 }}>Project</label>
-              <input
-                type="text"
+              <select
                 value={formData.project}
-                onChange={(e) => setFormData({ ...formData, project: e.target.value })}
-                style={{ padding: "9px 12px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
-              />
+                onChange={(e) =>
+                  setFormData({ ...formData, project: e.target.value })
+                }
+                style={{
+                  padding: "9px 12px",
+                  borderRadius: "8px",
+                  border: "1px solid #cbd5e1",
+                }}
+              >
+                {projectOptions.map((projName) => (
+                  <option key={projName} value={projName}>
+                    {projName}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
               <label style={{ fontSize: "13px", fontWeight: 600 }}>Assignee</label>
-              <input
-                type="text"
+              <select
                 value={formData.assignee}
-                onChange={(e) => setFormData({ ...formData, assignee: e.target.value })}
-                style={{ padding: "9px 12px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
-              />
+                onChange={(e) =>
+                  setFormData({ ...formData, assignee: e.target.value })
+                }
+                style={{
+                  padding: "9px 12px",
+                  borderRadius: "8px",
+                  border: "1px solid #cbd5e1",
+                }}
+              >
+                {memberOptions.map((memberName) => (
+                  <option key={memberName} value={memberName}>
+                    {memberName}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
               <label style={{ fontSize: "13px", fontWeight: 600 }}>Priority</label>
               <select
                 value={formData.priority}
-                onChange={(e) => setFormData({ ...formData, priority: e.target.value })}
-                style={{ padding: "9px 12px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+                onChange={(e) =>
+                  setFormData({ ...formData, priority: e.target.value })
+                }
+                style={{
+                  padding: "9px 12px",
+                  borderRadius: "8px",
+                  border: "1px solid #cbd5e1",
+                }}
               >
                 <option value="High">High</option>
                 <option value="Medium">Medium</option>
@@ -195,8 +530,14 @@ const Tasks = () => {
               <label style={{ fontSize: "13px", fontWeight: 600 }}>Status</label>
               <select
                 value={formData.status}
-                onChange={(e) => setFormData({ ...formData, status: e.target.value })}
-                style={{ padding: "9px 12px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+                onChange={(e) =>
+                  setFormData({ ...formData, status: e.target.value })
+                }
+                style={{
+                  padding: "9px 12px",
+                  borderRadius: "8px",
+                  border: "1px solid #cbd5e1",
+                }}
               >
                 <option value="Todo">Todo</option>
                 <option value="In Progress">In Progress</option>
@@ -205,127 +546,156 @@ const Tasks = () => {
             </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-              <label style={{ fontSize: "13px", fontWeight: 600 }}>Due Date</label>
+              <label style={{ fontSize: "13px", fontWeight: 600 }}>
+                Due Date
+              </label>
               <input
                 type="date"
                 value={formData.dueDate}
-                onChange={(e) => setFormData({ ...formData, dueDate: e.target.value })}
-                style={{ padding: "9px 12px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+                onChange={(e) =>
+                  setFormData({ ...formData, dueDate: e.target.value })
+                }
+                style={{
+                  padding: "9px 12px",
+                  borderRadius: "8px",
+                  border: "1px solid #cbd5e1",
+                }}
               />
             </div>
 
-            <div style={{ gridColumn: "1 / -1", display: "flex", justifyContent: "flex-end", gap: "10px" }}>
-              <button type="submit" className="btn-primary">
-                Save Task
+            <div
+              style={{
+                gridColumn: "1 / -1",
+                display: "flex",
+                justifyContent: "flex-end",
+                gap: "10px",
+              }}
+            >
+              <button type="submit" className="btn-primary" disabled={submitting}>
+                {submitting ? "Saving..." : "Save Task"}
               </button>
             </div>
           </form>
         </div>
       )}
 
-      {/* Filter & Task List Card */}
       <div className="dashboard-card">
+        <TaskFilterBar
+          searchQuery={searchTerm}
+          onSearchChange={setSearchTerm}
+          statusFilter={statusFilter}
+          onStatusChange={setStatusFilter}
+          priorityFilter={priorityFilter}
+          onPriorityChange={setPriorityFilter}
+          sortBy={sortBy}
+          onSortChange={setSortBy}
+          onReset={handleResetFilters}
+        />
+
         <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            flexWrap: "wrap",
-            gap: "12px",
-            marginBottom: "16px",
-          }}
+          className="project-list"
+          style={{ gap: prefs.compactCards ? "8px" : "12px" }}
         >
-          <input
-            type="text"
-            placeholder="Search task, project, or assignee..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            style={{
-              padding: "9px 12px",
-              borderRadius: "8px",
-              border: "1px solid #cbd5e1",
-              minWidth: "250px",
-            }}
-          />
-
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-            {["All", "Todo", "In Progress", "Completed"].map((status) => (
-              <button
-                key={status}
-                type="button"
-                className={statusFilter === status ? "btn-primary" : "btn-secondary"}
-                onClick={() => setStatusFilter(status)}
-              >
-                {status}
-              </button>
-            ))}
-          </div>
-
-          <select
-            value={priorityFilter}
-            onChange={(e) => setPriorityFilter(e.target.value)}
-            style={{
-              padding: "9px 12px",
-              borderRadius: "8px",
-              border: "1px solid #cbd5e1",
-              background: "#ffffff",
-            }}
-          >
-            <option value="All">All Priorities</option>
-            <option value="High">High Priority</option>
-            <option value="Medium">Medium Priority</option>
-            <option value="Low">Low Priority</option>
-          </select>
-        </div>
-
-        <div className="project-list">
-          {filteredTasks.length === 0 ? (
-            <p className="dashboard-subtitle">No tasks match the current filters.</p>
+          {loading && safeTasks.length === 0 ? (
+            <p className="dashboard-subtitle">Loading tasks...</p>
+          ) : filteredTasks.length === 0 ? (
+            <p className="dashboard-subtitle">
+              No tasks match the current filters.
+            </p>
           ) : (
-            filteredTasks.map((task) => (
-              <div key={task.id} className="project-item">
-                <div className="project-info">
-                  <h4>{task.title}</h4>
-                  <p>
-                    Project: <strong>{task.project}</strong> • Assignee:{" "}
-                    <strong>{task.assignee}</strong> • Priority: <strong>{task.priority}</strong> •
-                    Due {task.dueDate}
-                  </p>
-                </div>
+            filteredTasks.map((task, idx) => {
+              const pStyle =
+                PRIORITY_STYLES[task.priority] || PRIORITY_STYLES.Medium;
+              const displayProject = resolveTaskProjectName(task.project);
+              return (
+                <div
+                  key={task.id ?? idx}
+                  className="project-item"
+                  style={
+                    prefs.compactCards ? { padding: "10px 14px" } : undefined
+                  }
+                >
+                  <div className="project-info">
+                    <h4>{task.title}</h4>
+                    <p>
+                      Project: <strong>{displayProject}</strong> • Assignee:{" "}
+                      <strong>{task.assignee || "Unassigned"}</strong>
+                      {task.dueDate ? ` • Due ${task.dueDate}` : ""}
+                    </p>
+                  </div>
 
-                <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-                  <span
-                    className={`status-badge ${getStatusBadgeClass(task.status)}`}
+                  <div
                     style={{
-                      background: task.status === "Todo" ? "#f1f5f9" : undefined,
-                      color: task.status === "Todo" ? "#475569" : undefined,
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "10px",
+                      flexWrap: "wrap",
                     }}
                   >
-                    {task.status}
-                  </span>
+                    <span
+                      style={{
+                        padding: "3px 9px",
+                        borderRadius: "999px",
+                        fontSize: "11px",
+                        fontWeight: 600,
+                        backgroundColor: pStyle.bg,
+                        color: pStyle.color,
+                        border: `1px solid ${pStyle.border}`,
+                      }}
+                    >
+                      {task.priority || "Medium"}
+                    </span>
 
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => handleCycleStatus(task.id)}
-                  >
-                    Next Status
-                  </button>
+                    <span
+                      className={`status-badge ${getStatusBadgeClass(task.status)}`}
+                      style={{
+                        background:
+                          task.status === "Todo" ? "#f1f5f9" : undefined,
+                        color: task.status === "Todo" ? "#475569" : undefined,
+                      }}
+                    >
+                      {task.status}
+                    </span>
 
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => handleDeleteTask(task.id)}
-                    style={{ color: "#dc2626", borderColor: "#fecaca" }}
-                  >
-                    Delete
-                  </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      disabled={deletingId === task.id}
+                      onClick={() => handleCycleStatus(task)}
+                    >
+                      Next Status
+                    </button>
+
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      disabled={deletingId === task.id}
+                      onClick={() => requestDeleteTask(task)}
+                      style={{ color: "#dc2626", borderColor: "#fecaca" }}
+                    >
+                      {deletingId === task.id ? "Deleting..." : "Delete"}
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </div>
+
+      <ConfirmDialog
+        isOpen={Boolean(pendingDeleteTask)}
+        title="Delete Task"
+        message={`Delete task "${pendingDeleteTask?.title || "this task"}"? This action cannot be undone.`}
+        confirmLabel="Delete"
+        cancelLabel="Cancel"
+        danger={true}
+        loading={deletingId !== null}
+        onConfirm={handleConfirmDeleteTask}
+        onCancel={() => {
+          if (deletingId === null) setPendingDeleteTask(null);
+        }}
+      />
     </div>
   );
 };
