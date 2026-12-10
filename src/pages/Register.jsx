@@ -231,4 +231,4 @@ const Register = () => {
   const strength = getPasswordStrength(password);
 
   const getInputStyle = (hasError) => ({
-    padding: "10px 12
+    padding: "10px 12px",
