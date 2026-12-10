@@ -61,7 +61,7 @@ const Dashboard = () => {
     const q = String(searchQuery || "").trim().toLowerCase();
     if (!q) return base;
     return base.filter((p) =>
-      String(p.name || p.title || "").toLowerCase().includes(q)
+      String(p?.name || p?.title || "").toLowerCase().includes(q)
     );
   }, [contextProjects, searchQuery]);
 
@@ -115,38 +115,31 @@ const Dashboard = () => {
   }, [contextProjects, contextTasks, teamMembers]);
 
   return (
-    <div className="dashboard-page" style={{ padding: "20px" }}>
-      <div
-        className="dashboard-header"
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          gap: "12px",
-          flexWrap: "wrap",
-          marginBottom: "20px",
-        }}
-      >
-        <div>
-          <h1 style={{ margin: 0 }}>WorkPulse Dashboard</h1>
-          <p style={{ margin: "4px 0 0" }}>
+    <div className="dashboard-page dashboard">
+      <div className="dashboard-header">
+        <div className="dashboard-heading__text">
+          <h1>WorkPulse Dashboard</h1>
+          <p className="dashboard-subtitle">
             {isAuthenticated && user
               ? `Welcome back, ${user.name || user.email} (${user.role || "Member"})`
               : "Welcome to WorkPulse — sign in to manage your workspace"}
           </p>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+        <div className="dashboard-actions">
           <input
             type="text"
             placeholder="Search projects..."
             value={searchQuery || ""}
             onChange={(e) => setSearchQuery?.(e.target.value)}
             style={{
-              padding: "8px 12px",
-              borderRadius: "6px",
-              border: "1px solid #ccc",
-              minWidth: "220px",
+              padding: "9px 12px",
+              borderRadius: "8px",
+              border: "1px solid #cbd5e1",
+              width: "100%",
+              maxWidth: "240px",
+              minWidth: 0,
+              backgroundColor: "#ffffff",
             }}
           />
 
@@ -154,12 +147,7 @@ const Dashboard = () => {
             <button
               type="button"
               onClick={logout}
-              style={{
-                padding: "8px 14px",
-                borderRadius: "6px",
-                border: "none",
-                cursor: "pointer",
-              }}
+              className="btn-secondary"
             >
               Logout
             </button>
@@ -179,34 +167,34 @@ const Dashboard = () => {
       </div>
 
       {/* Projects & Activity Section */}
-      <div className="dashboard-content-grid" style={{ marginTop: "24px" }}>
-        <div className="dashboard-panel">
-          <div className="panel-header">
+      <div className="dashboard-main-grid dashboard-content-grid" style={{ marginTop: "24px" }}>
+        <div className="dashboard-card dashboard-panel">
+          <div className="card-header panel-header">
             <h3>Projects</h3>
-            <Link to="/projects">View all</Link>
+            <Link to="/projects" className="view-all-link">View all</Link>
           </div>
 
           {activeProjects.length === 0 ? (
             <p>No matching projects found.</p>
           ) : (
             <div className="project-list" style={{ gap: compactCards ? "8px" : "12px" }}>
-              {activeProjects.map((project) => {
-                const rawPct = Number(project.progress ?? 0);
+              {activeProjects.map((project, idx) => {
+                const rawPct = Number(project?.progress ?? 0);
                 const pct = Number.isNaN(rawPct) ? 0 : Math.max(0, Math.min(100, rawPct));
-                const isCompleted = project.status === "Completed" || pct === 100;
+                const isCompleted = project?.status === "Completed" || pct === 100;
 
                 return (
                   <div
-                    key={project.id}
+                    key={project?.id ?? idx}
                     className="project-item"
                     style={compactCards ? { padding: "10px 14px" } : undefined}
                   >
                     <div className="project-info">
-                      <h4>{project.name || project.title || "Untitled Project"}</h4>
+                      <h4>{project?.name || project?.title || "Untitled Project"}</h4>
                       <p>
-                        {project.category || "General"} • Lead:{" "}
-                        <strong>{project.lead || "Unassigned"}</strong>
-                        {project.deadline ? ` • Due ${project.deadline}` : ""}
+                        {project?.category || "General"} • Lead:{" "}
+                        <strong>{project?.lead || "Unassigned"}</strong>
+                        {project?.deadline ? ` • Due ${project.deadline}` : ""}
                       </p>
                     </div>
 
@@ -217,7 +205,7 @@ const Dashboard = () => {
                             isCompleted ? "status-completed" : "status-progress"
                           }`}
                         >
-                          {project.status || (isCompleted ? "Completed" : "In Progress")}
+                          {project?.status || (isCompleted ? "Completed" : "In Progress")}
                         </span>
                         <span className="progress-percent">{pct}%</span>
                       </div>
@@ -237,20 +225,23 @@ const Dashboard = () => {
           )}
         </div>
 
-        <div className="dashboard-panel">
-          <div className="panel-header">
+        <div className="dashboard-card dashboard-panel">
+          <div className="card-header panel-header">
             <h3>Recent Activity</h3>
           </div>
-          <ul className="activity-list">
+          <div className="activity-list">
             {recentActivities.map((act) => (
-              <li key={act.id} className="activity-item">
-                <div>
-                  <strong>{act.user}</strong> {act.action}
+              <div key={act.id} className="activity-item">
+                <span className="activity-dot" aria-hidden="true"></span>
+                <div className="activity-content">
+                  <p>
+                    <strong>{act.user}</strong> {act.action}
+                  </p>
+                  <span>{act.time}</span>
                 </div>
-                <small>{act.time}</small>
-              </li>
+              </div>
             ))}
-          </ul>
+          </div>
         </div>
       </div>
     </div>

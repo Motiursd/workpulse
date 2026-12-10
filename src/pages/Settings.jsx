@@ -17,7 +17,8 @@ function Settings() {
     updateWorkspaceSettings,
     resetWorkspaceSettings,
   } = useApp();
-  const { showToast } = useToast();
+  const toastContext = useToast?.() || {};
+  const showToast = typeof toastContext.showToast === "function" ? toastContext.showToast : () => {};
 
   const mergedInitial = { ...DEFAULT_SETTINGS, ...(workspaceSettings || {}) };
 
@@ -48,8 +49,8 @@ function Settings() {
   }, [workspaceSettings]);
 
   const buildPayload = () => ({
-    workspaceName: workspaceName.trim() || DEFAULT_SETTINGS.workspaceName,
-    workspaceSlug: workspaceSlug.trim() || DEFAULT_SETTINGS.workspaceSlug,
+    workspaceName: String(workspaceName || "").trim() || DEFAULT_SETTINGS.workspaceName,
+    workspaceSlug: String(workspaceSlug || "").trim() || DEFAULT_SETTINGS.workspaceSlug,
     defaultPriority,
     emailNotifications,
     deadlineReminders,
@@ -99,12 +100,20 @@ function Settings() {
   };
 
   return (
-    <div style={{ padding: "28px", maxWidth: "900px" }}>
-      <div style={{ marginBottom: "24px" }}>
-        <h1 style={{ margin: 0, fontSize: "26px", color: "#0f172a" }}>
+    <div
+      style={{
+        padding: "clamp(14px, 3vw, 28px)",
+        maxWidth: "900px",
+        width: "100%",
+        minWidth: 0,
+        boxSizing: "border-box",
+      }}
+    >
+      <div style={{ marginBottom: "20px" }}>
+        <h1 style={{ margin: 0, fontSize: "clamp(1.35rem, 2.5vw, 1.625rem)", color: "#0f172a" }}>
           Settings
         </h1>
-        <p style={{ margin: "6px 0 0", color: "#475569" }}>
+        <p style={{ margin: "6px 0 0", color: "#475569", fontSize: "14px" }}>
           Configure workspace details, task defaults, and notification preferences.
         </p>
       </div>
@@ -115,20 +124,23 @@ function Settings() {
           backgroundColor: "#ffffff",
           border: "1px solid #e2e8f0",
           borderRadius: "12px",
-          padding: "24px",
+          padding: "clamp(16px, 3vw, 24px)",
           display: "flex",
           flexDirection: "column",
           gap: "20px",
+          width: "100%",
+          minWidth: 0,
+          boxSizing: "border-box",
         }}
       >
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+            gridTemplateColumns: "repeat(auto-fit, minmax(min(220px, 100%), 1fr))",
             gap: "16px",
           }}
         >
-          <label style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+          <label style={{ display: "flex", flexDirection: "column", gap: "6px", minWidth: 0 }}>
             <span style={{ fontWeight: 600, fontSize: "14px", color: "#1e293b" }}>
               Workspace Name
             </span>
@@ -140,11 +152,14 @@ function Settings() {
                 padding: "10px 12px",
                 borderRadius: "8px",
                 border: "1px solid #cbd5e1",
+                width: "100%",
+                minWidth: 0,
+                boxSizing: "border-box",
               }}
             />
           </label>
 
-          <label style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+          <label style={{ display: "flex", flexDirection: "column", gap: "6px", minWidth: 0 }}>
             <span style={{ fontWeight: 600, fontSize: "14px", color: "#1e293b" }}>
               Workspace Identifier
             </span>
@@ -156,11 +171,14 @@ function Settings() {
                 padding: "10px 12px",
                 borderRadius: "8px",
                 border: "1px solid #cbd5e1",
+                width: "100%",
+                minWidth: 0,
+                boxSizing: "border-box",
               }}
             />
           </label>
 
-          <label style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+          <label style={{ display: "flex", flexDirection: "column", gap: "6px", minWidth: 0 }}>
             <span style={{ fontWeight: 600, fontSize: "14px", color: "#1e293b" }}>
               Default Task Priority
             </span>
@@ -172,6 +190,9 @@ function Settings() {
                 borderRadius: "8px",
                 border: "1px solid #cbd5e1",
                 backgroundColor: "#ffffff",
+                width: "100%",
+                minWidth: 0,
+                boxSizing: "border-box",
               }}
             >
               <option value="Low">Low</option>
@@ -189,40 +210,43 @@ function Settings() {
           </span>
 
           <label
-            style={{ display: "flex", alignItems: "center", gap: "10px", cursor: "pointer" }}
+            style={{ display: "flex", alignItems: "flex-start", gap: "10px", cursor: "pointer" }}
           >
             <input
               type="checkbox"
               checked={emailNotifications}
               onChange={(e) => setEmailNotifications(e.target.checked)}
+              style={{ marginTop: "3px", flexShrink: 0 }}
             />
-            <span style={{ color: "#334155" }}>
+            <span style={{ color: "#334155", fontSize: "14px" }}>
               Notify team members on task status and assignment changes
             </span>
           </label>
 
           <label
-            style={{ display: "flex", alignItems: "center", gap: "10px", cursor: "pointer" }}
+            style={{ display: "flex", alignItems: "flex-start", gap: "10px", cursor: "pointer" }}
           >
             <input
               type="checkbox"
               checked={deadlineReminders}
               onChange={(e) => setDeadlineReminders(e.target.checked)}
+              style={{ marginTop: "3px", flexShrink: 0 }}
             />
-            <span style={{ color: "#334155" }}>
+            <span style={{ color: "#334155", fontSize: "14px" }}>
               Send reminders ahead of milestone and sprint deadlines
             </span>
           </label>
 
           <label
-            style={{ display: "flex", alignItems: "center", gap: "10px", cursor: "pointer" }}
+            style={{ display: "flex", alignItems: "flex-start", gap: "10px", cursor: "pointer" }}
           >
             <input
               type="checkbox"
               checked={compactCards}
               onChange={(e) => setCompactCards(e.target.checked)}
+              style={{ marginTop: "3px", flexShrink: 0 }}
             />
-            <span style={{ color: "#334155" }}>
+            <span style={{ color: "#334155", fontSize: "14px" }}>
               Use compact spacing on list views
             </span>
           </label>
