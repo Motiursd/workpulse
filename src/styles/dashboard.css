@@ -8,7 +8,9 @@ html,
 body {
   margin: 0;
   padding: 0;
-  overflow-x: hidden;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
 }
 
 body {
@@ -20,31 +22,44 @@ body {
 
 .app-layout {
   min-height: 100vh;
-  overflow-x: hidden;
+  min-height: 100dvh;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
 }
 
 .main-layout {
   display: flex;
+  align-items: flex-start;
   min-height: 100vh;
+  min-height: 100dvh;
   width: 100%;
+  max-width: 100%;
   min-width: 0;
 }
 
 .main-content {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
+  width: 100%;
+  max-width: 100%;
   padding: 24px;
 }
 
 /* Dashboard Wrapper & Header */
 .dashboard,
 .dashboard-container {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
   width: 100%;
   max-width: 1280px;
   margin: 0 auto;
   padding: 24px;
+}
+
+.main-content .dashboard,
+.main-content .dashboard-container {
+  padding: 0;
 }
 
 .dashboard-heading,
@@ -70,6 +85,7 @@ body {
   color: #0f172a;
   margin: 0 0 4px 0;
   line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 .dashboard .dashboard-heading__text p,
@@ -82,6 +98,7 @@ body {
 .dashboard-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 10px;
 }
 
@@ -379,10 +396,22 @@ body {
 
 /* Mobile Breakpoints */
 @media (max-width: 640px) {
-  .main-content,
+  .main-content {
+    padding: 16px;
+  }
+
   .dashboard,
   .dashboard-container {
     padding: 16px;
+  }
+
+  .main-content .dashboard,
+  .main-content .dashboard-container {
+    padding: 0;
+  }
+
+  .dashboard-actions {
+    width: 100%;
   }
 
   .stats-container,
