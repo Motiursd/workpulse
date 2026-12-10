@@ -89,4 +89,42 @@ table {
   .main-content {
     padding: 14px;
   }
+}  
+/* Mobile & narrow screens: stack sidebar above main content */
+@media (max-width: 900px) {
+  .main-layout {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .sidebar,
+  aside.sidebar {
+    width: 100%;
+    max-width: 100%;
+    flex: none;
+  }
+
+  .main-content {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+}
+
+/* Extra safety on very small screens (e.g., 360px - 400px) */
+@media (max-width: 480px) {
+  .dashboard-heading,
+  .dashboard-header,
+  .section-heading,
+  .card-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .project-progress,
+  .project-progress-box {
+    min-width: 0;
+    max-width: none;
+    width: 100%;
+  }
 }

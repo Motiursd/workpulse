@@ -11,6 +11,7 @@ body {
   width: 100%;
   max-width: 100%;
   overflow-x: clip;
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
@@ -18,13 +19,41 @@ body {
   background-color: #f5f7fb;
   color: #1e293b;
   line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
 }
 
+img,
+svg,
+video,
+canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+  max-width: 100%;
+}
+
+table {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* App & Main Layout */
 .app-layout {
   min-height: 100vh;
   min-height: 100dvh;
   width: 100%;
   max-width: 100%;
+  min-width: 0;
   overflow-x: clip;
 }
 
@@ -36,6 +65,7 @@ body {
   width: 100%;
   max-width: 100%;
   min-width: 0;
+  overflow-x: clip;
 }
 
 .main-content {
@@ -93,6 +123,7 @@ body {
   color: #64748b;
   font-size: 14px;
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .dashboard-actions {
@@ -187,10 +218,21 @@ body {
   line-height: 1.2;
 }
 
-.stat-blue .stat-value { color: #2563eb; }
-.stat-indigo .stat-value { color: #4f46e5; }
-.stat-green .stat-value { color: #16a34a; }
-.stat-amber .stat-value { color: #d97706; }
+.stat-blue .stat-value {
+  color: #2563eb;
+}
+
+.stat-indigo .stat-value {
+  color: #4f46e5;
+}
+
+.stat-green .stat-value {
+  color: #16a34a;
+}
+
+.stat-amber .stat-value {
+  color: #d97706;
+}
 
 .stat-trend {
   font-size: 12px;
@@ -267,7 +309,7 @@ body {
 
 .project-info {
   min-width: 0;
-  flex: 1;
+  flex: 1 1 auto;
 }
 
 .project-info h3,
@@ -283,6 +325,7 @@ body {
   font-size: 12px;
   color: #64748b;
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .project-progress,
@@ -339,8 +382,13 @@ body {
   transition: width 0.25s ease;
 }
 
-.fill-blue { background-color: #2563eb; }
-.fill-green { background-color: #16a34a; }
+.fill-blue {
+  background-color: #2563eb;
+}
+
+.fill-green {
+  background-color: #16a34a;
+}
 
 /* Activity Feed */
 .activity-list {
@@ -367,7 +415,7 @@ body {
 
 .activity-content {
   min-width: 0;
-  flex: 1;
+  flex: 1 1 auto;
 }
 
 .activity-content p {
@@ -394,10 +442,32 @@ body {
   }
 }
 
-/* Mobile Breakpoints */
+/* Mobile & Narrow Screens (<= 900px) */
+@media (max-width: 900px) {
+  .main-layout {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .sidebar,
+  aside.sidebar {
+    width: 100%;
+    max-width: 100%;
+    flex: none;
+  }
+
+  .main-content {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    padding: 20px;
+  }
+}
+
+/* Small Mobile Breakpoints (<= 640px) */
 @media (max-width: 640px) {
   .main-content {
-    padding: 16px;
+    padding: 14px;
   }
 
   .dashboard,
@@ -442,6 +512,24 @@ body {
   .create-project-btn,
   .btn-primary,
   .btn-secondary {
+    width: 100%;
+  }
+}
+
+/* Extra Small Screens (<= 480px) */
+@media (max-width: 480px) {
+  .dashboard-heading,
+  .dashboard-header,
+  .section-heading,
+  .card-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .project-progress,
+  .project-progress-box {
+    min-width: 0;
+    max-width: none;
     width: 100%;
   }
 }

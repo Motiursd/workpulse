@@ -1,4 +1,4 @@
-import React from "react";
+﻿import React from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 
 import { ThemeProvider } from "./context/ThemeContext";
@@ -28,13 +28,19 @@ function PublicOnlyRoute({ children }) {
 
 function WorkspaceShell({ children }) {
   return (
-    <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
+    <div
+      className="app-layout"
+      style={{ display: "flex", flexDirection: "column" }}
+    >
       <Navbar />
 
-      <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
+      <div className="main-layout" style={{ flex: 1, minHeight: 0 }}>
         <Sidebar />
 
-        <main style={{ flex: 1, minWidth: 0, backgroundColor: "#f8fafc" }}>
+        <main
+          className="main-content"
+          style={{ backgroundColor: "#f8fafc" }}
+        >
           {children}
         </main>
       </div>
