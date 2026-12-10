@@ -1,4 +1,4 @@
-import React from "react";
+﻿import React, { Component, useEffect, useState } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 
 import { ThemeProvider } from "./context/ThemeContext";
@@ -19,6 +19,64 @@ import Login from "./pages/Login";
 import Register from "./pages/Register";
 import "./styles/global.css";
 
+class RouteErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, errorMessage: "" };
+  }
+
+  static getDerivedStateFromError(error) {
+    return {
+      hasError: true,
+      errorMessage:
+        error?.message || "Something went wrong while rendering this view.",
+    };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div
+          style={{
+            padding: "24px",
+            margin: "16px",
+            backgroundColor: "#ffffff",
+            border: "1px solid #fecaca",
+            borderRadius: "12px",
+            color: "#991b1b",
+          }}
+        >
+          <h2 style={{ margin: "0 0 8px", fontSize: "18px" }}>
+            Display Error
+          </h2>
+          <p style={{ margin: "0 0 14px", fontSize: "14px", color: "#475569" }}>
+            {this.state.errorMessage}
+          </p>
+          <button
+            type="button"
+            onClick={() =>
+              this.setState({ hasError: false, errorMessage: "" })
+            }
+            style={{
+              padding: "8px 14px",
+              borderRadius: "8px",
+              border: "none",
+              backgroundColor: "#2563eb",
+              color: "#ffffff",
+              fontWeight: 600,
+              cursor: "pointer",
+            }}
+          >
+            Try Again
+          </button>
+        </div>
+      );
+    }
+
+    return this.props.children;
+  }
+}
+
 function PublicOnlyRoute({ children }) {
   const { isAuthenticated } = useAuth();
   if (isAuthenticated) {
@@ -28,15 +86,56 @@ function PublicOnlyRoute({ children }) {
 }
 
 function WorkspaceShell({ children }) {
+  const [isCompactView, setIsCompactView] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth <= 900 : false
+  );
+
+  useEffect(() => {
+    const handleResize = () => {
+      setIsCompactView(window.innerWidth <= 900);
+    };
+    handleResize();
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
+
   return (
-    <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
+    <div
+      className="app-layout"
+      style={{
+        backgroundColor: "#f8fafc",
+        width: "100%",
+        maxWidth: "100%",
+        overflowX: "clip",
+      }}
+    >
       <Navbar />
 
-      <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
+      <div
+        className="main-layout"
+        style={{
+          display: "flex",
+          flexDirection: isCompactView ? "column" : "row",
+          alignItems: isCompactView ? "stretch" : "flex-start",
+          minHeight: "calc(100vh - 70px)",
+          width: "100%",
+          maxWidth: "100%",
+          minWidth: 0,
+        }}
+      >
         <Sidebar />
 
-        <main style={{ flex: 1, minWidth: 0, backgroundColor: "#f8fafc" }}>
-          {children}
+        <main
+          className="main-content"
+          style={{
+            backgroundColor: "#f8fafc",
+            width: "100%",
+            maxWidth: "100%",
+            minWidth: 0,
+            flex: "1 1 auto",
+          }}
+        >
+          <RouteErrorBoundary>{children}</RouteErrorBoundary>
         </main>
       </div>
     </div>

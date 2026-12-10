@@ -39,7 +39,10 @@ function DashboardLayout({ onCreateProject, projectsData, tasksData }) {
     const completedTasks = activeTasks.filter((t) => {
       const status = String(t?.status || "").toLowerCase();
       return (
-        status === "completed" || status === "done" || Boolean(t?.completed)
+        status === "completed" ||
+        status === "done" ||
+        status === "shipped" ||
+        Boolean(t?.completed)
       );
     }).length;
     const pendingTasks = Math.max(0, totalTasks - completedTasks);
@@ -87,25 +90,30 @@ function DashboardLayout({ onCreateProject, projectsData, tasksData }) {
     navigate("/projects");
   };
 
-  const greetingName = user?.name ? `, ${user.name.split(" ")[0]}` : "";
+  const firstName =
+    typeof user?.name === "string" && user.name.trim()
+      ? `, ${user.name.trim().split(/\s+/)[0]}`
+      : "";
 
   return (
-    <main className="dashboard" aria-label="Dashboard Overview">
+    <section className="dashboard" aria-label="Dashboard Overview">
       <div className="dashboard-heading">
         <div className="dashboard-heading__text">
           <h1>Dashboard</h1>
-          <p>
-            Welcome back{greetingName}! Here is your live workspace overview.
+          <p className="dashboard-subtitle">
+            Welcome back{firstName}! Here is your live workspace overview.
           </p>
         </div>
 
-        <button
-          type="button"
-          className="create-project-btn"
-          onClick={handleCreateClick}
-        >
-          + Create Project
-        </button>
+        <div className="dashboard-actions">
+          <button
+            type="button"
+            className="create-project-btn"
+            onClick={handleCreateClick}
+          >
+            + Create Project
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -124,7 +132,7 @@ function DashboardLayout({ onCreateProject, projectsData, tasksData }) {
             flexWrap: "wrap",
           }}
         >
-          <span>{error}</span>
+          <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>{error}</span>
           {typeof refreshAll === "function" && (
             <button
               type="button"
@@ -171,39 +179,53 @@ function DashboardLayout({ onCreateProject, projectsData, tasksData }) {
               started.
             </p>
           ) : (
-            recentProjects.map((project) => (
-              <div className="project-item" key={project.id}>
-                <div className="project-info">
-                  <h3>{project.name}</h3>
-                  <p>{project.category}</p>
-                </div>
+            recentProjects.map((project) => {
+              const isCompleted =
+                String(project.status).toLowerCase() === "completed" ||
+                project.progress >= 100;
 
-                <div className="project-progress">
-                  <div className="progress-label">
-                    <span>{project.status}</span>
-                    <span>{project.progress}%</span>
+              return (
+                <div className="project-item" key={project.id}>
+                  <div className="project-info">
+                    <h3>{project.name}</h3>
+                    <p>{project.category}</p>
                   </div>
 
-                  <div
-                    className="progress-bar"
-                    role="progressbar"
-                    aria-label={`${project.name} progress`}
-                    aria-valuenow={project.progress}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                  >
+                  <div className="project-progress">
+                    <div className="progress-label">
+                      <span
+                        className={`status-badge ${
+                          isCompleted ? "status-completed" : "status-progress"
+                        }`}
+                      >
+                        {project.status}
+                      </span>
+                      <span>{project.progress}%</span>
+                    </div>
+
                     <div
-                      className="progress-fill"
-                      style={{ width: `${project.progress}%` }}
-                    />
+                      className="progress-bar"
+                      role="progressbar"
+                      aria-label={`${project.name} progress`}
+                      aria-valuenow={project.progress}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                    >
+                      <div
+                        className={`progress-fill ${
+                          isCompleted ? "fill-green" : "fill-blue"
+                        }`}
+                        style={{ width: `${project.progress}%` }}
+                      />
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </section>
-    </main>
+    </section>
   );
 }
 
