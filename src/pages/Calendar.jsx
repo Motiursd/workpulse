@@ -1,12 +1,21 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { useAuth } from "../context/AuthContext";
+import { useToast } from "../context/ToastContext";
 
 const EVENTS_STORAGE_KEY = "workpulse_calendar_events_v1";
 const PRIMARY_PROJECT_NAME = "WorkPulse Core Platform";
+const ADMIN_EMAIL = "motiur0883@gmail.com";
 const LEGACY_PROJECT_NAMES = new Set([
   "website development",
   "mobile app design",
   "database management",
 ]);
+
+function checkIsAdmin(user) {
+  const role = String(user?.role || "").trim().toLowerCase();
+  const email = String(user?.email || "").trim().toLowerCase();
+  return role === "admin" || email === ADMIN_EMAIL;
+}
 
 const INITIAL_EVENTS = [
   {
@@ -69,6 +78,10 @@ function loadInitialEvents() {
 }
 
 function Calendar() {
+  const auth = useAuth();
+  const toast = useToast();
+  const isAdmin = checkIsAdmin(auth?.user);
+
   const [events, setEvents] = useState(loadInitialEvents);
   const [selectedType, setSelectedType] = useState("All");
   const [search, setSearch] = useState("");
@@ -121,6 +134,14 @@ function Calendar() {
   };
 
   const handleDelete = (id) => {
+    if (!isAdmin) {
+      if (typeof toast?.showToast === "function") {
+        toast.showToast("Only Admin can delete calendar events.", "error");
+      } else if (typeof toast?.error === "function") {
+        toast.error("Only Admin can delete calendar events.");
+      }
+      return;
+    }
     setEvents((prev) => prev.filter((item) => item.id !== id));
   };
 
@@ -376,21 +397,23 @@ function Calendar() {
                       {ev.type}
                     </span>
 
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(ev.id)}
-                      style={{
-                        padding: "7px 12px",
-                        borderRadius: "8px",
-                        border: "1px solid #fecaca",
-                        backgroundColor: "#fff1f2",
-                        color: "#be123c",
-                        fontWeight: 600,
-                        cursor: "pointer",
-                      }}
-                    >
-                      Delete
-                    </button>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(ev.id)}
+                        style={{
+                          padding: "7px 12px",
+                          borderRadius: "8px",
+                          border: "1px solid #fecaca",
+                          backgroundColor: "#fff1f2",
+                          color: "#be123c",
+                          fontWeight: 600,
+                          cursor: "pointer",
+                        }}
+                      >
+                        Delete
+                      </button>
+                    )}
                   </div>
                 </div>
               );

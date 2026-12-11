@@ -1,8 +1,17 @@
 import React, { useMemo, useState } from "react";
 import "../styles/dashboard.css";
+import { useAuth } from "../context/AuthContext";
 import { useApp } from "../context/AppContext";
 import { useToast } from "../context/ToastContext";
 import ConfirmDialog from "../components/ConfirmDialog";
+
+const ADMIN_EMAIL = "motiur0883@gmail.com";
+
+function checkIsAdmin(user) {
+  const role = String(user?.role || "").trim().toLowerCase();
+  const email = String(user?.email || "").trim().toLowerCase();
+  return role === "admin" || email === ADMIN_EMAIL;
+}
 
 const emptyMemberForm = {
   name: "",
@@ -13,6 +22,9 @@ const emptyMemberForm = {
 };
 
 const Team = () => {
+  const auth = useAuth();
+  const isAdmin = checkIsAdmin(auth?.user);
+
   const {
     teamMembers,
     workspaceSettings,
@@ -71,11 +83,20 @@ const Team = () => {
   };
 
   const requestRemoveMember = (member) => {
+    if (!isAdmin) {
+      showToast("Only Admin can remove team members.", "error");
+      return;
+    }
     if (!member) return;
     setPendingRemoveMember(member);
   };
 
   const handleConfirmRemoveMember = async () => {
+    if (!isAdmin) {
+      showToast("Only Admin can remove team members.", "error");
+      setPendingRemoveMember(null);
+      return;
+    }
     if (!pendingRemoveMember) return;
     const target = pendingRemoveMember;
 
@@ -363,14 +384,16 @@ const Team = () => {
                       Toggle Status
                     </button>
 
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={() => requestRemoveMember(member)}
-                      style={{ color: "#dc2626", borderColor: "#fecaca" }}
-                    >
-                      Remove
-                    </button>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => requestRemoveMember(member)}
+                        style={{ color: "#dc2626", borderColor: "#fecaca" }}
+                      >
+                        Remove
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -379,18 +402,20 @@ const Team = () => {
         </div>
       </div>
 
-      <ConfirmDialog
-        isOpen={Boolean(pendingRemoveMember)}
-        title="Remove Team Member"
-        message={`Remove "${
-          pendingRemoveMember?.name || "this member"
-        }" from the team? This action cannot be undone.`}
-        confirmLabel="Remove"
-        cancelLabel="Cancel"
-        danger={true}
-        onConfirm={handleConfirmRemoveMember}
-        onCancel={() => setPendingRemoveMember(null)}
-      />
+      {isAdmin && (
+        <ConfirmDialog
+          isOpen={Boolean(pendingRemoveMember)}
+          title="Remove Team Member"
+          message={`Remove "${
+            pendingRemoveMember?.name || "this member"
+          }" from the team? This action cannot be undone.`}
+          confirmLabel="Remove"
+          cancelLabel="Cancel"
+          danger={true}
+          onConfirm={handleConfirmRemoveMember}
+          onCancel={() => setPendingRemoveMember(null)}
+        />
+      )}
     </div>
   );
 };

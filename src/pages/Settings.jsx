@@ -1,305 +1,248 @@
 import React, { useEffect, useState } from "react";
+import { useAuth } from "../context/AuthContext";
 import { useApp } from "../context/AppContext";
 import { useToast } from "../context/ToastContext";
+import "../styles/dashboard.css";
+import "../styles/global.css";
+
+const API_BASE = import.meta.env.VITE_API_URL || "";
+const ADMIN_EMAIL = "motiur0883@gmail.com";
+const SETTINGS_STORAGE_KEY = "workpulse_workspace_settings";
 
 const DEFAULT_SETTINGS = {
   workspaceName: "WorkPulse Workspace",
-  workspaceSlug: "workpulse-core",
   defaultPriority: "Medium",
-  emailNotifications: true,
-  deadlineReminders: true,
-  compactCards: false,
+  autoSyncLive: true,
+  compactView: false,
 };
 
+function checkIsAdmin(user) {
+  const role = String(user?.role || "").trim().toLowerCase();
+  const email = String(user?.email || "").trim().toLowerCase();
+  return role === "admin" || email === ADMIN_EMAIL;
+}
+
 function Settings() {
-  const {
-    workspaceSettings,
-    updateWorkspaceSettings,
-    resetWorkspaceSettings,
-  } = useApp();
-  const toastContext = useToast?.() || {};
-  const showToast = typeof toastContext.showToast === "function" ? toastContext.showToast : () => {};
+  const auth = useAuth();
+  const app = useApp();
+  const toast = useToast();
 
-  const mergedInitial = { ...DEFAULT_SETTINGS, ...(workspaceSettings || {}) };
+  const user = auth?.user;
+  const isAdmin = checkIsAdmin(user);
 
-  const [workspaceName, setWorkspaceName] = useState(mergedInitial.workspaceName);
-  const [workspaceSlug, setWorkspaceSlug] = useState(mergedInitial.workspaceSlug);
-  const [defaultPriority, setDefaultPriority] = useState(mergedInitial.defaultPriority);
-  const [emailNotifications, setEmailNotifications] = useState(
-    mergedInitial.emailNotifications
-  );
-  const [deadlineReminders, setDeadlineReminders] = useState(
-    mergedInitial.deadlineReminders
-  );
-  const [compactCards, setCompactCards] = useState(mergedInitial.compactCards);
-  const [savedNotice, setSavedNotice] = useState("");
-
-  useEffect(() => {
-    if (!workspaceSettings) return;
-    setWorkspaceName(workspaceSettings.workspaceName ?? DEFAULT_SETTINGS.workspaceName);
-    setWorkspaceSlug(workspaceSettings.workspaceSlug ?? DEFAULT_SETTINGS.workspaceSlug);
-    setDefaultPriority(workspaceSettings.defaultPriority ?? DEFAULT_SETTINGS.defaultPriority);
-    setEmailNotifications(
-      workspaceSettings.emailNotifications ?? DEFAULT_SETTINGS.emailNotifications
-    );
-    setDeadlineReminders(
-      workspaceSettings.deadlineReminders ?? DEFAULT_SETTINGS.deadlineReminders
-    );
-    setCompactCards(workspaceSettings.compactCards ?? DEFAULT_SETTINGS.compactCards);
-  }, [workspaceSettings]);
-
-  const buildPayload = () => ({
-    workspaceName: String(workspaceName || "").trim() || DEFAULT_SETTINGS.workspaceName,
-    workspaceSlug: String(workspaceSlug || "").trim() || DEFAULT_SETTINGS.workspaceSlug,
-    defaultPriority,
-    emailNotifications,
-    deadlineReminders,
-    compactCards,
+  const [formState, setFormState] = useState(() => {
+    try {
+      const saved = localStorage.getItem(SETTINGS_STORAGE_KEY);
+      return saved
+        ? { ...DEFAULT_SETTINGS, ...JSON.parse(saved) }
+        : DEFAULT_SETTINGS;
+    } catch {
+      return DEFAULT_SETTINGS;
+    }
   });
 
-  const handleSave = async (e) => {
-    e.preventDefault();
-    const nextPayload = buildPayload();
+  const [savedNotice, setSavedNotice] = useState("");
+  const [isResetting, setIsResetting] = useState(false);
 
-    try {
-      if (typeof updateWorkspaceSettings === "function") {
-        await updateWorkspaceSettings(nextPayload);
-      }
-      setSavedNotice("Workspace settings synced to global state.");
-      showToast("Workspace settings saved.", "info");
-    } catch (err) {
-      const msg = err?.message || "Failed to update settings.";
-      setSavedNotice(msg);
-      showToast(msg, "error");
+  useEffect(() => {
+    if (!savedNotice) return;
+    const timer = setTimeout(() => setSavedNotice(""), 3000);
+    return () => clearTimeout(timer);
+  }, [savedNotice]);
+
+  const notify = (message, type = "success") => {
+    setSavedNotice(message);
+    if (typeof toast?.showToast === "function") {
+      toast.showToast(message, type);
+    } else if (type === "error" && typeof toast?.error === "function") {
+      toast.error(message);
+    } else if (typeof toast?.info === "function") {
+      toast.info(message);
+    } else if (typeof toast?.success === "function") {
+      toast.success(message);
     }
-    setTimeout(() => setSavedNotice(""), 3000);
   };
 
-  const handleReset = async () => {
-    setWorkspaceName(DEFAULT_SETTINGS.workspaceName);
-    setWorkspaceSlug(DEFAULT_SETTINGS.workspaceSlug);
-    setDefaultPriority(DEFAULT_SETTINGS.defaultPriority);
-    setEmailNotifications(DEFAULT_SETTINGS.emailNotifications);
-    setDeadlineReminders(DEFAULT_SETTINGS.deadlineReminders);
-    setCompactCards(DEFAULT_SETTINGS.compactCards);
+  const handleFieldChange = (e) => {
+    const { name, type, value, checked } = e.target;
+    setFormState((prev) => ({
+      ...prev,
+      [name]: type === "checkbox" ? checked : value,
+    }));
+  };
 
+  const handleSaveSettings = (e) => {
+    e.preventDefault();
     try {
-      if (typeof resetWorkspaceSettings === "function") {
-        await resetWorkspaceSettings();
-      } else if (typeof updateWorkspaceSettings === "function") {
-        await updateWorkspaceSettings(DEFAULT_SETTINGS);
-      }
-      setSavedNotice("Reset to default workspace settings.");
-      showToast("Reset to default settings.", "info");
-    } catch (err) {
-      const msg = err?.message || "Failed to reset settings.";
-      setSavedNotice(msg);
-      showToast(msg, "error");
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(formState));
+      notify("Settings saved successfully.", "success");
+    } catch {
+      notify("Failed to save settings.", "error");
     }
-    setTimeout(() => setSavedNotice(""), 3000);
+  };
+
+  const handleResetDefaults = async () => {
+    if (!isAdmin) {
+      notify("Only Admin can reset defaults.", "error");
+      return;
+    }
+
+    setIsResetting(true);
+    try {
+      setFormState(DEFAULT_SETTINGS);
+      localStorage.setItem(
+        SETTINGS_STORAGE_KEY,
+        JSON.stringify(DEFAULT_SETTINGS)
+      );
+
+      const email = String(user?.email || ADMIN_EMAIL).trim().toLowerCase();
+      const role = String(user?.role || "admin").trim().toLowerCase();
+
+      const res = await fetch(`${API_BASE}/api/reset-defaults`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-user-email": email,
+          "x-user-role": role || "admin",
+        },
+      });
+
+      if (res.status === 403) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data?.error || "Forbidden: Admin access required.");
+      }
+
+      if (typeof app?.refreshAll === "function") {
+        await app.refreshAll();
+      }
+
+      notify("Reset defaults completed.", "success");
+    } catch (err) {
+      notify(err?.message || "Failed to reset defaults.", "error");
+    } finally {
+      setIsResetting(false);
+    }
   };
 
   return (
-    <div
-      style={{
-        padding: "clamp(14px, 3vw, 28px)",
-        maxWidth: "900px",
-        width: "100%",
-        minWidth: 0,
-        boxSizing: "border-box",
-      }}
-    >
-      <div style={{ marginBottom: "20px" }}>
-        <h1 style={{ margin: 0, fontSize: "clamp(1.35rem, 2.5vw, 1.625rem)", color: "#0f172a" }}>
-          Settings
-        </h1>
-        <p style={{ margin: "6px 0 0", color: "#475569", fontSize: "14px" }}>
-          Configure workspace details, task defaults, and notification preferences.
-        </p>
+    <section className="dashboard" aria-label="Workspace Settings">
+      <div className="dashboard-heading">
+        <div className="dashboard-heading__text">
+          <h1>Settings</h1>
+          <p className="dashboard-subtitle">
+            Manage workspace preferences and account role access.
+          </p>
+        </div>
       </div>
 
-      <form
-        onSubmit={handleSave}
-        style={{
-          backgroundColor: "#ffffff",
-          border: "1px solid #e2e8f0",
-          borderRadius: "12px",
-          padding: "clamp(16px, 3vw, 24px)",
-          display: "flex",
-          flexDirection: "column",
-          gap: "20px",
-          width: "100%",
-          minWidth: 0,
-          boxSizing: "border-box",
-        }}
-      >
+      {savedNotice && (
         <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(min(220px, 100%), 1fr))",
-            gap: "16px",
-          }}
+          className="dashboard-card"
+          role="status"
+          style={{ marginBottom: "16px", padding: "12px 16px" }}
         >
-          <label style={{ display: "flex", flexDirection: "column", gap: "6px", minWidth: 0 }}>
-            <span style={{ fontWeight: 600, fontSize: "14px", color: "#1e293b" }}>
-              Workspace Name
-            </span>
-            <input
-              type="text"
-              value={workspaceName}
-              onChange={(e) => setWorkspaceName(e.target.value)}
-              style={{
-                padding: "10px 12px",
-                borderRadius: "8px",
-                border: "1px solid #cbd5e1",
-                width: "100%",
-                minWidth: 0,
-                boxSizing: "border-box",
-              }}
-            />
-          </label>
-
-          <label style={{ display: "flex", flexDirection: "column", gap: "6px", minWidth: 0 }}>
-            <span style={{ fontWeight: 600, fontSize: "14px", color: "#1e293b" }}>
-              Workspace Identifier
-            </span>
-            <input
-              type="text"
-              value={workspaceSlug}
-              onChange={(e) => setWorkspaceSlug(e.target.value)}
-              style={{
-                padding: "10px 12px",
-                borderRadius: "8px",
-                border: "1px solid #cbd5e1",
-                width: "100%",
-                minWidth: 0,
-                boxSizing: "border-box",
-              }}
-            />
-          </label>
-
-          <label style={{ display: "flex", flexDirection: "column", gap: "6px", minWidth: 0 }}>
-            <span style={{ fontWeight: 600, fontSize: "14px", color: "#1e293b" }}>
-              Default Task Priority
-            </span>
-            <select
-              value={defaultPriority}
-              onChange={(e) => setDefaultPriority(e.target.value)}
-              style={{
-                padding: "10px 12px",
-                borderRadius: "8px",
-                border: "1px solid #cbd5e1",
-                backgroundColor: "#ffffff",
-                width: "100%",
-                minWidth: 0,
-                boxSizing: "border-box",
-              }}
-            >
-              <option value="Low">Low</option>
-              <option value="Medium">Medium</option>
-              <option value="High">High</option>
-            </select>
-          </label>
+          {savedNotice}
         </div>
+      )}
 
-        <hr style={{ border: "none", borderTop: "1px solid #e2e8f0", margin: 0 }} />
-
-        <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-          <span style={{ fontWeight: 700, fontSize: "15px", color: "#0f172a" }}>
-            Preferences & Alerts
-          </span>
-
+      <form className="dashboard-card" onSubmit={handleSaveSettings}>
+        <div style={{ marginBottom: "16px" }}>
           <label
-            style={{ display: "flex", alignItems: "flex-start", gap: "10px", cursor: "pointer" }}
+            htmlFor="workspaceName"
+            style={{ display: "block", fontWeight: 600, marginBottom: "6px" }}
           >
-            <input
-              type="checkbox"
-              checked={emailNotifications}
-              onChange={(e) => setEmailNotifications(e.target.checked)}
-              style={{ marginTop: "3px", flexShrink: 0 }}
-            />
-            <span style={{ color: "#334155", fontSize: "14px" }}>
-              Notify team members on task status and assignment changes
-            </span>
+            Workspace Name
           </label>
-
-          <label
-            style={{ display: "flex", alignItems: "flex-start", gap: "10px", cursor: "pointer" }}
-          >
-            <input
-              type="checkbox"
-              checked={deadlineReminders}
-              onChange={(e) => setDeadlineReminders(e.target.checked)}
-              style={{ marginTop: "3px", flexShrink: 0 }}
-            />
-            <span style={{ color: "#334155", fontSize: "14px" }}>
-              Send reminders ahead of milestone and sprint deadlines
-            </span>
-          </label>
-
-          <label
-            style={{ display: "flex", alignItems: "flex-start", gap: "10px", cursor: "pointer" }}
-          >
-            <input
-              type="checkbox"
-              checked={compactCards}
-              onChange={(e) => setCompactCards(e.target.checked)}
-              style={{ marginTop: "3px", flexShrink: 0 }}
-            />
-            <span style={{ color: "#334155", fontSize: "14px" }}>
-              Use compact spacing on list views
-            </span>
-          </label>
-        </div>
-
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "12px",
-            flexWrap: "wrap",
-            marginTop: "4px",
-          }}
-        >
-          <button
-            type="submit"
+          <input
+            id="workspaceName"
+            name="workspaceName"
+            type="text"
+            value={formState.workspaceName}
+            onChange={handleFieldChange}
             style={{
-              backgroundColor: "#2563eb",
-              color: "#ffffff",
-              border: "none",
+              width: "100%",
+              maxWidth: "420px",
+              padding: "8px 12px",
               borderRadius: "8px",
-              padding: "10px 18px",
-              fontWeight: 600,
-              cursor: "pointer",
+              border: "1px solid #cbd5e1",
+            }}
+          />
+        </div>
+
+        <div style={{ marginBottom: "16px" }}>
+          <label
+            htmlFor="defaultPriority"
+            style={{ display: "block", fontWeight: 600, marginBottom: "6px" }}
+          >
+            Default Task Priority
+          </label>
+          <select
+            id="defaultPriority"
+            name="defaultPriority"
+            value={formState.defaultPriority}
+            onChange={handleFieldChange}
+            style={{
+              padding: "8px 12px",
+              borderRadius: "8px",
+              border: "1px solid #cbd5e1",
             }}
           >
+            <option value="Low">Low</option>
+            <option value="Medium">Medium</option>
+            <option value="High">High</option>
+          </select>
+        </div>
+
+        <div style={{ marginBottom: "12px" }}>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+            <input
+              type="checkbox"
+              name="autoSyncLive"
+              checked={Boolean(formState.autoSyncLive)}
+              onChange={handleFieldChange}
+            />
+            <span>Enable real-time live updates</span>
+          </label>
+        </div>
+
+        <div style={{ marginBottom: "20px" }}>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+            <input
+              type="checkbox"
+              name="compactView"
+              checked={Boolean(formState.compactView)}
+              onChange={handleFieldChange}
+            />
+            <span>Compact list layout</span>
+          </label>
+        </div>
+
+        <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+          <button type="submit" className="create-project-btn">
             Save Settings
           </button>
 
-          <button
-            type="button"
-            onClick={handleReset}
-            style={{
-              backgroundColor: "#ffffff",
-              color: "#334155",
-              border: "1px solid #cbd5e1",
-              borderRadius: "8px",
-              padding: "10px 16px",
-              fontWeight: 600,
-              cursor: "pointer",
-            }}
-          >
-            Reset Defaults
-          </button>
-
-          {savedNotice && (
-            <span style={{ color: "#15803d", fontWeight: 600, fontSize: "14px" }}>
-              {savedNotice}
-            </span>
+          {isAdmin && (
+            <button
+              type="button"
+              disabled={isResetting}
+              onClick={handleResetDefaults}
+              style={{
+                padding: "8px 14px",
+                borderRadius: "8px",
+                border: "1px solid #fecaca",
+                backgroundColor: "#fef2f2",
+                color: "#b91c1c",
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              {isResetting ? "Resetting..." : "Reset Defaults"}
+            </button>
           )}
         </div>
       </form>
-    </div>
+    </section>
   );
 }
 
