@@ -8,13 +8,145 @@ import cors from 'cors';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const distDir = path.resolve(__dirname, '..', 'dist');
+const dbFilePath = path.resolve(__dirname, 'workpulse-db.json');
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const OTP_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const VERIFIED_WINDOW_MS = 15 * 60 * 1000; // 15 minutes after OTP verify
 
+const ADMIN_EMAILS = ['motiur0883@gmail.com'];
+
+const DEFAULT_PROJECTS = [
+  {
+    id: 'proj-default-1',
+    name: 'WorkPulse Core Platform',
+    title: 'WorkPulse Core Platform',
+    category: 'Web & Real-Time',
+    progress: 65,
+    status: 'In Progress',
+    userId: '',
+    userEmail: 'motiur0883@gmail.com',
+    assignee: 'Motiur Rahman',
+    updatedAt: new Date().toISOString(),
+  },
+];
+
+const DEFAULT_TASKS = [
+  {
+    id: 'task-default-1',
+    title: 'Setup Admin & Live Activity Stream',
+    projectName: 'WorkPulse Core Platform',
+    status: 'In Progress',
+    completed: false,
+    userId: '',
+    userEmail: 'motiur0883@gmail.com',
+    assignee: 'Motiur Rahman',
+    updatedAt: new Date().toISOString(),
+  },
+];
+
 const otpStore = new Map(); // email -> { code, expiresAt, verified, verifiedAt }
 const usersByEmail = new Map(); // email -> userRecord
+let projectsStore = [];
+let tasksStore = [];
+const liveSubscribers = new Set();
+
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+function verifyPassword(password, storedHash) {
+  if (!storedHash || !String(storedHash).includes(':')) return false;
+  const [salt, key] = String(storedHash).split(':');
+  if (!salt || !key) return false;
+  const keyBuffer = Buffer.from(key, 'hex');
+  const derivedBuffer = crypto.scryptSync(String(password), salt, 64);
+  if (keyBuffer.length !== derivedBuffer.length) return false;
+  return crypto.timingSafeEqual(keyBuffer, derivedBuffer);
+}
+
+function saveDbToDisk() {
+  try {
+    const snapshot = {
+      users: Array.from(usersByEmail.values()),
+      projects: projectsStore,
+      tasks: tasksStore,
+      savedAt: new Date().toISOString(),
+    };
+    fs.writeFileSync(dbFilePath, JSON.stringify(snapshot, null, 2), 'utf8');
+  } catch (err) {
+    console.error('[WorkPulse DB] Failed to save database:', err?.message || err);
+  }
+}
+
+function loadDbFromDisk() {
+  try {
+    if (!fs.existsSync(dbFilePath)) {
+      projectsStore = [...DEFAULT_PROJECTS];
+      tasksStore = [...DEFAULT_TASKS];
+      saveDbToDisk();
+      return;
+    }
+
+    const raw = fs.readFileSync(dbFilePath, 'utf8');
+    const parsed = JSON.parse(raw);
+
+    usersByEmail.clear();
+    if (Array.isArray(parsed?.users)) {
+      for (const u of parsed.users) {
+        const email = String(u?.email || '').trim().toLowerCase();
+        if (email) {
+          usersByEmail.set(email, {
+            ...u,
+            email,
+            role: resolveServerRole(email, u.role || 'member'),
+          });
+        }
+      }
+    }
+
+    projectsStore = Array.isArray(parsed?.projects)
+      ? parsed.projects
+      : [...DEFAULT_PROJECTS];
+    tasksStore = Array.isArray(parsed?.tasks)
+      ? parsed.tasks
+      : [...DEFAULT_TASKS];
+  } catch (err) {
+    console.error('[WorkPulse DB] Failed to load database:', err?.message || err);
+    projectsStore = [...DEFAULT_PROJECTS];
+    tasksStore = [...DEFAULT_TASKS];
+  }
+}
+
+function resolveServerRole(email, requestedRole = 'member') {
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  if (
+    ADMIN_EMAILS.includes(normalizedEmail) ||
+    String(requestedRole || '').trim().toLowerCase() === 'admin'
+  ) {
+    return 'admin';
+  }
+  return String(requestedRole || 'member').trim() || 'member';
+}
+
+loadDbFromDisk();
+
+function broadcastLiveEvent(payload = {}) {
+  const message = `event: live-update\ndata: ${JSON.stringify({
+    ...payload,
+    timestamp: Date.now(),
+  })}\n\n`;
+
+  for (const res of liveSubscribers) {
+    try {
+      res.write(message);
+    } catch {
+      liveSubscribers.delete(res);
+    }
+  }
+}
 
 function generateSixDigitCode() {
   return String(crypto.randomInt(100000, 999999));
@@ -32,11 +164,12 @@ function issueSessionToken(email) {
 }
 
 function toPublicUser(record) {
+  const normalizedEmail = String(record.email || '').trim().toLowerCase();
   return {
     id: record.id,
     name: record.name,
-    email: record.email,
-    role: record.role || 'member',
+    email: normalizedEmail,
+    role: resolveServerRole(normalizedEmail, record.role || 'member'),
     avatar: record.avatar || '',
     provider: record.provider || 'email',
     emailVerified: Boolean(record.emailVerified),
@@ -177,7 +310,7 @@ export function createApp(clientUrl) {
       ...(smtpResult.sent || isProd ? {} : { previewCode: code }),
       message: smtpResult.sent
         ? `6-digit verification code sent to ${email}.`
-        : `6-digit code generated for ${email} (SMTP not configured; check server log or previewCode).`,
+        : `6-digit code generated for ${email}.`,
     });
   });
 
@@ -217,12 +350,12 @@ export function createApp(clientUrl) {
     });
   });
 
-  // 3. Register with verified email + password (>= 6 chars)
+  // 3. Register with verified email + hashed password (>= 6 chars)
   app.post('/api/auth/register', (req, res) => {
     const name = String(req.body?.name || req.body?.fullName || '').trim();
     const email = String(req.body?.email || '').trim().toLowerCase();
     const password = String(req.body?.password || '');
-    const role = String(req.body?.role || 'member').trim() || 'member';
+    const role = resolveServerRole(email, req.body?.role || 'member');
 
     if (!name || name.length < 2) {
       return res.status(400).json({ error: 'Full name must be at least 2 characters.' });
@@ -252,15 +385,17 @@ export function createApp(clientUrl) {
       id: `user-${crypto.randomUUID()}`,
       name,
       email,
-      password,
+      passwordHash: hashPassword(password),
       role,
       avatar: '',
       provider: 'email',
       emailVerified: true,
+      createdAt: new Date().toISOString(),
     };
 
     usersByEmail.set(email, newUser);
     otpStore.delete(email);
+    saveDbToDisk();
 
     const token = issueSessionToken(email);
     return res.status(201).json({
@@ -270,7 +405,7 @@ export function createApp(clientUrl) {
     });
   });
 
-  // 4. Login with registered email + password (>= 6 chars)
+  // 4. Login with registered email + password check
   app.post('/api/auth/login', (req, res) => {
     const email = String(req.body?.email || '').trim().toLowerCase();
     const password = String(req.body?.password || '');
@@ -285,14 +420,33 @@ export function createApp(clientUrl) {
     const existingUser = usersByEmail.get(email);
     if (!existingUser) {
       return res.status(404).json({
-        error: 'This email is not registered yet. Please register with email verification or sign in with Google.',
+        error:
+          'This email is not registered yet. Please register with email verification or sign in with Google.',
       });
     }
+
+    if (existingUser.passwordHash) {
+      const valid = verifyPassword(password, existingUser.passwordHash);
+      if (!valid) {
+        return res.status(401).json({ error: 'Incorrect password. Please try again.' });
+      }
+    } else if (existingUser.provider === 'google') {
+      return res.status(400).json({
+        error: 'This account uses Google Sign-In. Please continue with Google.',
+      });
+    }
+
+    const updatedUser = {
+      ...existingUser,
+      role: resolveServerRole(email, existingUser.role || 'member'),
+    };
+    usersByEmail.set(email, updatedUser);
+    saveDbToDisk();
 
     const token = issueSessionToken(email);
     return res.status(200).json({
       ok: true,
-      user: toPublicUser(existingUser),
+      user: toPublicUser(updatedUser),
       token,
     });
   });
@@ -305,12 +459,17 @@ export function createApp(clientUrl) {
 
       const googleProfile = await verifyGoogleCredential(credential);
       const existingUser = usersByEmail.get(googleProfile.email);
+      const resolvedRole = resolveServerRole(
+        googleProfile.email,
+        existingUser?.role || requestedRole || 'Frontend Developer'
+      );
 
       let activeRecord;
       if (existingUser) {
         activeRecord = {
           ...existingUser,
           name: existingUser.name || googleProfile.name,
+          role: resolvedRole,
           avatar: googleProfile.picture || existingUser.avatar || '',
           provider: 'google',
           emailVerified: true,
@@ -320,15 +479,18 @@ export function createApp(clientUrl) {
           id: `google-${googleProfile.sub || crypto.randomUUID()}`,
           name: googleProfile.name,
           email: googleProfile.email,
-          password: existingUser?.password || '',
-          role: requestedRole || 'Frontend Developer',
+          passwordHash: '',
+          role: resolvedRole,
           avatar: googleProfile.picture,
           provider: 'google',
           emailVerified: true,
+          createdAt: new Date().toISOString(),
         };
       }
 
       usersByEmail.set(googleProfile.email, activeRecord);
+      saveDbToDisk();
+
       const token = issueSessionToken(googleProfile.email);
 
       return res.status(200).json({
@@ -347,6 +509,163 @@ export function createApp(clientUrl) {
     return res.status(200).json({ ok: true });
   });
 
+  // Real-Time Server-Sent Events (SSE) stream
+  app.get('/api/live/stream', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    res.write(
+      `event: connected\ndata: ${JSON.stringify({ ok: true, at: Date.now() })}\n\n`
+    );
+    liveSubscribers.add(res);
+
+    const keepAlive = setInterval(() => {
+      try {
+        res.write(': ping\n\n');
+      } catch {
+        clearInterval(keepAlive);
+        liveSubscribers.delete(res);
+      }
+    }, 25000);
+
+    req.on('close', () => {
+      clearInterval(keepAlive);
+      liveSubscribers.delete(res);
+    });
+  });
+
+  // Projects API
+  app.get('/api/projects', (req, res) => {
+    return res.status(200).json(projectsStore);
+  });
+
+  app.post('/api/projects', (req, res) => {
+    const body = req.body || {};
+    const projectTitle = String(body.name || body.title || 'Untitled Project').trim();
+    const newProject = {
+      id: body.id || `proj-${crypto.randomUUID()}`,
+      name: projectTitle,
+      title: projectTitle,
+      category: String(body.category || 'General').trim(),
+      progress: Number.isFinite(Number(body.progress)) ? Number(body.progress) : 0,
+      status: String(body.status || 'In Progress').trim(),
+      userId: String(body.userId || '').trim(),
+      userEmail: String(body.userEmail || body.email || '').trim().toLowerCase(),
+      assignee: String(body.assignee || body.userName || 'Team Member').trim(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    projectsStore.unshift(newProject);
+    saveDbToDisk();
+    broadcastLiveEvent({ entity: 'project', action: 'created', item: newProject });
+    return res.status(201).json(newProject);
+  });
+
+  app.put('/api/projects/:id', (req, res) => {
+    const { id } = req.params;
+    const idx = projectsStore.findIndex((p) => String(p.id) === String(id));
+    if (idx === -1) {
+      return res.status(404).json({ error: 'Project not found.' });
+    }
+    const updated = {
+      ...projectsStore[idx],
+      ...(req.body || {}),
+      updatedAt: new Date().toISOString(),
+    };
+    projectsStore[idx] = updated;
+    saveDbToDisk();
+    broadcastLiveEvent({ entity: 'project', action: 'updated', item: updated });
+    return res.status(200).json(updated);
+  });
+
+  app.delete('/api/projects/:id', (req, res) => {
+    const { id } = req.params;
+    const idx = projectsStore.findIndex((p) => String(p.id) === String(id));
+    if (idx === -1) {
+      return res.status(404).json({ error: 'Project not found.' });
+    }
+    projectsStore.splice(idx, 1);
+    saveDbToDisk();
+    broadcastLiveEvent({ entity: 'project', action: 'deleted', id });
+    return res.status(200).json({ ok: true, id });
+  });
+
+  // Tasks API
+  app.get('/api/tasks', (req, res) => {
+    return res.status(200).json(tasksStore);
+  });
+
+  app.post('/api/tasks', (req, res) => {
+    const body = req.body || {};
+    const taskTitle = String(body.title || body.name || 'Untitled Task').trim();
+    const newTask = {
+      id: body.id || `task-${crypto.randomUUID()}`,
+      title: taskTitle,
+      projectName: String(body.projectName || body.project || 'General').trim(),
+      status: String(body.status || 'In Progress').trim(),
+      completed: Boolean(body.completed),
+      userId: String(body.userId || '').trim(),
+      userEmail: String(body.userEmail || body.email || '').trim().toLowerCase(),
+      assignee: String(body.assignee || body.userName || 'Team Member').trim(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    tasksStore.unshift(newTask);
+    saveDbToDisk();
+    broadcastLiveEvent({ entity: 'task', action: 'created', item: newTask });
+    return res.status(201).json(newTask);
+  });
+
+  app.put('/api/tasks/:id', (req, res) => {
+    const { id } = req.params;
+    const idx = tasksStore.findIndex((t) => String(t.id) === String(id));
+    if (idx === -1) {
+      return res.status(404).json({ error: 'Task not found.' });
+    }
+    const updated = {
+      ...tasksStore[idx],
+      ...(req.body || {}),
+      updatedAt: new Date().toISOString(),
+    };
+    tasksStore[idx] = updated;
+    saveDbToDisk();
+    broadcastLiveEvent({ entity: 'task', action: 'updated', item: updated });
+    return res.status(200).json(updated);
+  });
+
+  app.patch('/api/tasks/:id/status', (req, res) => {
+    const { id } = req.params;
+    const idx = tasksStore.findIndex((t) => String(t.id) === String(id));
+    if (idx === -1) {
+      return res.status(404).json({ error: 'Task not found.' });
+    }
+    const nextStatus = String(req.body?.status || 'In Progress').trim();
+    const updated = {
+      ...tasksStore[idx],
+      status: nextStatus,
+      completed: ['completed', 'done', 'shipped'].includes(nextStatus.toLowerCase()),
+      updatedAt: new Date().toISOString(),
+    };
+    tasksStore[idx] = updated;
+    saveDbToDisk();
+    broadcastLiveEvent({ entity: 'task', action: 'status-updated', item: updated });
+    return res.status(200).json(updated);
+  });
+
+  app.delete('/api/tasks/:id', (req, res) => {
+    const { id } = req.params;
+    const idx = tasksStore.findIndex((t) => String(t.id) === String(id));
+    if (idx === -1) {
+      return res.status(404).json({ error: 'Task not found.' });
+    }
+    tasksStore.splice(idx, 1);
+    saveDbToDisk();
+    broadcastLiveEvent({ entity: 'task', action: 'deleted', id });
+    return res.status(200).json({ ok: true, id });
+  });
+
   if (fs.existsSync(distDir)) {
     app.use(express.static(distDir));
 
@@ -360,3 +679,5 @@ export function createApp(clientUrl) {
 
   return app;
 }
+
+export default createApp;

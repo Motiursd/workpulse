@@ -9,6 +9,29 @@ const USERS_DIRECTORY_KEY = 'workpulse_users_directory_v1';
 const OTP_STORE_KEY = 'workpulse_email_otp_v1';
 const OTP_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
+const ADMIN_EMAILS = ['motiur0883@gmail.com'];
+
+function resolveUserRole(email, requestedRole = 'member') {
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  if (
+    ADMIN_EMAILS.includes(normalizedEmail) ||
+    String(requestedRole || '').trim().toLowerCase() === 'admin'
+  ) {
+    return 'admin';
+  }
+  return String(requestedRole || 'member').trim() || 'member';
+}
+
+function normalizeUserObject(rawUser, fallbackRole = 'member') {
+  if (!rawUser || typeof rawUser !== 'object') return null;
+  const email = String(rawUser.email || '').trim().toLowerCase();
+  return {
+    ...rawUser,
+    email,
+    role: resolveUserRole(email, rawUser.role || fallbackRole),
+  };
+}
+
 function readJson(key, fallback) {
   try {
     const raw = localStorage.getItem(key);
@@ -43,14 +66,15 @@ function generateSixDigitCode() {
 
 function persistSession(user, token) {
   const safeToken = token || `mock-token-${Date.now()}`;
+  const normalizedUser = normalizeUserObject(user);
   setAuthToken(safeToken);
   try {
-    localStorage.setItem(USER_KEY, JSON.stringify(user));
+    localStorage.setItem(USER_KEY, JSON.stringify(normalizedUser));
     localStorage.setItem(TOKEN_KEY, safeToken);
   } catch {
     // Ignore storage errors
   }
-  return { user, token: safeToken };
+  return { user: normalizedUser, token: safeToken };
 }
 
 function formatNameFromEmail(email) {
@@ -109,7 +133,7 @@ export const authService = {
         ok: true,
         email: normalizedEmail,
         expiresInSeconds: 300,
-        previewCode: code, // Mock/dev testing helper; remove in strict production
+        previewCode: code,
         message: `6-digit verification code sent to ${normalizedEmail}.`,
       };
     }
@@ -187,9 +211,10 @@ export const authService = {
     if (USE_MOCK) {
       await mockDelay();
       const users = loadRegisteredUsers();
-      const existingUser = users.find(
+      const existingIndex = users.findIndex(
         (u) => String(u.email || '').toLowerCase() === normalizedEmail
       );
+      const existingUser = existingIndex >= 0 ? users[existingIndex] : null;
 
       if (!existingUser) {
         throw new Error(
@@ -203,11 +228,18 @@ export const authService = {
         );
       }
 
+      const resolvedRole = resolveUserRole(normalizedEmail, existingUser.role || 'member');
+      if (existingUser.role !== resolvedRole) {
+        const updatedUsers = [...users];
+        updatedUsers[existingIndex] = { ...existingUser, role: resolvedRole };
+        saveRegisteredUsers(updatedUsers);
+      }
+
       const safeUser = {
         id: existingUser.id,
         name: existingUser.name || formatNameFromEmail(normalizedEmail),
         email: existingUser.email,
-        role: existingUser.role || 'member',
+        role: resolvedRole,
         avatar: existingUser.avatar || '',
         provider: existingUser.provider || 'email',
         emailVerified: true,
@@ -221,7 +253,7 @@ export const authService = {
       body: JSON.stringify({ email: normalizedEmail, password: rawPassword }),
     });
 
-    const resolvedUser = data?.user || null;
+    const resolvedUser = normalizeUserObject(data?.user);
     const resolvedToken = data?.token || null;
 
     if (resolvedToken) {
@@ -241,14 +273,14 @@ export const authService = {
       }
     }
 
-    return data;
+    return { ...data, user: resolvedUser };
   },
 
   async register({ name, email, password, role = 'member', emailVerified = false }) {
     const cleanName = String(name || '').trim();
     const normalizedEmail = String(email || '').trim().toLowerCase();
     const rawPassword = String(password || '');
-    const cleanRole = String(role || 'member').trim() || 'member';
+    const cleanRole = resolveUserRole(normalizedEmail, role);
 
     if (!cleanName || !normalizedEmail || !rawPassword) {
       throw new Error('Name, email, and password are required');
@@ -277,7 +309,10 @@ export const authService = {
       const otpRecord = otpStore[normalizedEmail];
       const isCodeVerified =
         Boolean(emailVerified) ||
-        Boolean(otpRecord?.verified && Date.now() <= (otpRecord?.expiresAt || 0) + 15 * 60 * 1000);
+        Boolean(
+          otpRecord?.verified &&
+            Date.now() <= (otpRecord?.expiresAt || 0) + 15 * 60 * 1000
+        );
 
       if (!isCodeVerified) {
         throw new Error(
@@ -327,7 +362,7 @@ export const authService = {
       }),
     });
 
-    const resolvedUser = data?.user || null;
+    const resolvedUser = normalizeUserObject(data?.user, cleanRole);
     const resolvedToken = data?.token || null;
 
     if (resolvedToken) {
@@ -347,7 +382,7 @@ export const authService = {
       }
     }
 
-    return data;
+    return { ...data, user: resolvedUser };
   },
 
   async loginWithGoogle({ credential, role = 'Frontend Developer' }) {
@@ -377,9 +412,11 @@ export const authService = {
 
       let activeRecord;
       if (existingIndex >= 0) {
+        const resolvedRole = resolveUserRole(email, users[existingIndex].role || role);
         activeRecord = {
           ...users[existingIndex],
           name: users[existingIndex].name || name,
+          role: resolvedRole,
           avatar: avatar || users[existingIndex].avatar || '',
           provider: 'google',
           emailVerified: isVerified,
@@ -392,7 +429,7 @@ export const authService = {
           id: `google-${payload?.sub || Date.now()}`,
           name,
           email,
-          role,
+          role: resolveUserRole(email, role),
           avatar,
           provider: 'google',
           emailVerified: isVerified,
@@ -415,10 +452,13 @@ export const authService = {
 
     const data = await apiRequest('/auth/google', {
       method: 'POST',
-      body: JSON.stringify({ credential: idToken, role }),
+      body: JSON.stringify({
+        credential: idToken,
+        role: resolveUserRole('', role),
+      }),
     });
 
-    const resolvedUser = data?.user || null;
+    const resolvedUser = normalizeUserObject(data?.user, role);
     const resolvedToken = data?.token || null;
 
     if (resolvedToken) {
@@ -438,7 +478,7 @@ export const authService = {
       }
     }
 
-    return data;
+    return { ...data, user: resolvedUser };
   },
 
   async logout() {
@@ -460,8 +500,17 @@ export const authService = {
   },
 
   getCurrentUser() {
-    const user = readJson(USER_KEY, null);
+    const rawUser = readJson(USER_KEY, null);
+    const user = normalizeUserObject(rawUser);
     if (!user) return null;
+
+    if (rawUser?.role !== user.role) {
+      try {
+        localStorage.setItem(USER_KEY, JSON.stringify(user));
+      } catch {
+        // Ignore storage errors
+      }
+    }
 
     try {
       const savedToken = localStorage.getItem(TOKEN_KEY);

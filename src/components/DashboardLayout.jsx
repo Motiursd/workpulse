@@ -1,10 +1,86 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { useApp } from "../context/AppContext";
 import { useToast } from "../context/ToastContext";
 import "../styles/dashboard.css";
 import "../styles/global.css";
+
+function isAdminUser(user) {
+  return String(user?.role || "").trim().toLowerCase() === "admin";
+}
+
+function getOwnerEmail(item) {
+  return String(
+    item?.userEmail ||
+      item?.assigneeEmail ||
+      item?.createdByEmail ||
+      item?.ownerEmail ||
+      item?.email ||
+      ""
+  )
+    .trim()
+    .toLowerCase();
+}
+
+function getOwnerId(item) {
+  return String(
+    item?.userId || item?.assigneeId || item?.createdById || item?.ownerId || ""
+  ).trim();
+}
+
+function getOwnerName(item) {
+  const raw = String(
+    item?.assignee ||
+      item?.memberName ||
+      item?.userName ||
+      item?.ownerName ||
+      item?.createdBy ||
+      ""
+  ).trim();
+  return raw || "Team Member";
+}
+
+function isOwnedByCurrentUser(item, currentUser) {
+  if (!currentUser) return false;
+
+  const myEmail = String(currentUser.email || "")
+    .trim()
+    .toLowerCase();
+  const myId = String(currentUser.id || "").trim();
+  const myName = String(currentUser.name || "")
+    .trim()
+    .toLowerCase();
+
+  const itemEmail = getOwnerEmail(item);
+  const itemId = getOwnerId(item);
+  const itemName = getOwnerName(item).toLowerCase();
+
+  if (myEmail && itemEmail) return itemEmail === myEmail;
+  if (myId && itemId) return itemId === myId;
+  if (myName && itemName && itemName !== "team member") {
+    return itemName === myName;
+  }
+
+  return !itemEmail && !itemId;
+}
+
+function filterItemsForUser(items, currentUser) {
+  if (!Array.isArray(items)) return [];
+  if (!currentUser) return [];
+  if (isAdminUser(currentUser)) return items;
+  return items.filter((item) => isOwnedByCurrentUser(item, currentUser));
+}
+
+function isCompletedStatus(status, completedFlag) {
+  if (Boolean(completedFlag)) return true;
+  const normalized = String(status || "").trim().toLowerCase();
+  return (
+    normalized === "completed" ||
+    normalized === "done" ||
+    normalized === "shipped"
+  );
+}
 
 function DashboardLayout({ onCreateProject, projectsData, tasksData }) {
   const navigate = useNavigate();
@@ -13,38 +89,137 @@ function DashboardLayout({ onCreateProject, projectsData, tasksData }) {
   const toast = useToast();
 
   const user = auth?.user;
+  const adminView = isAdminUser(user);
+
+  const [selectedMember, setSelectedMember] = useState("ALL");
+  const [selectedStatus, setSelectedStatus] = useState("ALL");
+  const [localSearch, setLocalSearch] = useState("");
+  const [updatingId, setUpdatingId] = useState(null);
+
   const {
     projects: contextProjects,
     tasks: contextTasks,
+    activityLogs = [],
+    changeTaskStatus,
     loading = false,
     error = "",
     refreshAll,
   } = app || {};
 
-  const activeProjects = useMemo(() => {
+  const rawProjects = useMemo(() => {
     if (Array.isArray(projectsData)) return projectsData;
     if (Array.isArray(contextProjects)) return contextProjects;
     return [];
   }, [projectsData, contextProjects]);
 
-  const activeTasks = useMemo(() => {
+  const rawTasks = useMemo(() => {
     if (Array.isArray(tasksData)) return tasksData;
     if (Array.isArray(contextTasks)) return contextTasks;
     return [];
   }, [tasksData, contextTasks]);
 
+  const activeProjects = useMemo(() => {
+    return filterItemsForUser(rawProjects, user);
+  }, [rawProjects, user]);
+
+  const activeTasks = useMemo(() => {
+    return filterItemsForUser(rawTasks, user);
+  }, [rawTasks, user]);
+
+  const memberFilterOptions = useMemo(() => {
+    if (!adminView) return [];
+    const set = new Set();
+    [...rawProjects, ...rawTasks].forEach((item) => {
+      const label = getOwnerEmail(item) || getOwnerName(item);
+      if (label && label !== "team member") {
+        set.add(label);
+      }
+    });
+    return ["ALL", ...Array.from(set)];
+  }, [adminView, rawProjects, rawTasks]);
+
+  const liveWorkFeed = useMemo(() => {
+    const taskFeed = activeTasks.map((task, idx) => {
+      const done = isCompletedStatus(task?.status, task?.completed);
+      return {
+        id: task?.id ?? `task-${idx}`,
+        type: "Task",
+        title: task?.title || task?.name || "Untitled Task",
+        projectName: task?.projectName || task?.project || "General",
+        status: done ? "Completed" : task?.status || "In Progress",
+        completed: done,
+        member: getOwnerEmail(task) || getOwnerName(task),
+        updatedAt: task?.updatedAt || task?.createdAt || "",
+      };
+    });
+
+    const projectFeed = activeProjects.map((project, idx) => {
+      const done = isCompletedStatus(
+        project?.status,
+        Number(project?.progress) >= 100
+      );
+      return {
+        id: project?.id ?? `project-${idx}`,
+        type: "Project",
+        title: project?.name || project?.title || "Untitled Project",
+        projectName: project?.category || "General",
+        status: done ? "Completed" : project?.status || "Active",
+        completed: done,
+        member: getOwnerEmail(project) || getOwnerName(project),
+        updatedAt: project?.updatedAt || project?.createdAt || "",
+      };
+    });
+
+    const query = localSearch.trim().toLowerCase();
+
+    return [...taskFeed, ...projectFeed].filter((entry) => {
+      if (adminView && selectedMember !== "ALL") {
+        if (entry.member.toLowerCase() !== selectedMember.toLowerCase()) {
+          return false;
+        }
+      }
+
+      if (selectedStatus !== "ALL") {
+        if (selectedStatus === "COMPLETED" && !entry.completed) {
+          return false;
+        }
+        if (selectedStatus === "IN_PROGRESS" && entry.completed) {
+          return false;
+        }
+      }
+
+      if (query) {
+        const hay =
+          `${entry.title} ${entry.projectName} ${entry.member} ${entry.status}`.toLowerCase();
+        if (!hay.includes(query)) return false;
+      }
+
+      return true;
+    });
+  }, [
+    activeTasks,
+    activeProjects,
+    adminView,
+    selectedMember,
+    selectedStatus,
+    localSearch,
+  ]);
+
+  const visibleActivityLogs = useMemo(() => {
+    if (!Array.isArray(activityLogs)) return [];
+    if (adminView) return activityLogs.slice(0, 8);
+    const myEmail = String(user?.email || "").trim().toLowerCase();
+    return activityLogs
+      .filter((log) => !log.userEmail || log.userEmail.toLowerCase() === myEmail)
+      .slice(0, 8);
+  }, [activityLogs, adminView, user?.email]);
+
   const stats = useMemo(() => {
     const totalProjects = activeProjects.length;
     const totalTasks = activeTasks.length;
-    const completedTasks = activeTasks.filter((t) => {
-      const status = String(t?.status || "").toLowerCase();
-      return (
-        status === "completed" ||
-        status === "done" ||
-        status === "shipped" ||
-        Boolean(t?.completed)
-      );
-    }).length;
+    const completedTasks = activeTasks.filter((t) =>
+      isCompletedStatus(t?.status, t?.completed)
+    ).length;
     const pendingTasks = Math.max(0, totalTasks - completedTasks);
 
     return [
@@ -73,6 +248,7 @@ function DashboardLayout({ onCreateProject, projectsData, tasksData }) {
         category,
         progress,
         status,
+        member: getOwnerEmail(project) || getOwnerName(project),
       };
     });
   }, [activeProjects]);
@@ -90,6 +266,25 @@ function DashboardLayout({ onCreateProject, projectsData, tasksData }) {
     navigate("/projects");
   };
 
+  const handleQuickStatusChange = async (taskId, nextStatus) => {
+    if (typeof changeTaskStatus !== "function") return;
+    setUpdatingId(taskId);
+    try {
+      await changeTaskStatus(taskId, nextStatus);
+      if (typeof toast?.showToast === "function") {
+        toast.showToast(`Task marked as ${nextStatus}`, "success");
+      } else if (typeof toast?.success === "function") {
+        toast.success(`Task marked as ${nextStatus}`);
+      }
+    } catch (err) {
+      if (typeof toast?.showToast === "function") {
+        toast.showToast(err?.message || "Failed to update status", "error");
+      }
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
   const firstName =
     typeof user?.name === "string" && user.name.trim()
       ? `, ${user.name.trim().split(/\s+/)[0]}`
@@ -99,9 +294,33 @@ function DashboardLayout({ onCreateProject, projectsData, tasksData }) {
     <section className="dashboard" aria-label="Dashboard Overview">
       <div className="dashboard-heading">
         <div className="dashboard-heading__text">
-          <h1>Dashboard</h1>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "10px",
+              flexWrap: "wrap",
+            }}
+          >
+            <h1>Dashboard</h1>
+            <span
+              style={{
+                padding: "3px 10px",
+                borderRadius: "999px",
+                fontSize: "12px",
+                fontWeight: 600,
+                backgroundColor: adminView ? "#dbeafe" : "#f1f5f9",
+                color: adminView ? "#1d4ed8" : "#334155",
+              }}
+            >
+              {adminView ? "Admin • All Live" : "Member • My Live"}
+            </span>
+          </div>
           <p className="dashboard-subtitle">
-            Welcome back{firstName}! Here is your live workspace overview.
+            Welcome back{firstName}!{" "}
+            {adminView
+              ? "Viewing live work across all team members."
+              : "Here is your personal live workspace overview."}
           </p>
         </div>
 
@@ -162,9 +381,155 @@ function DashboardLayout({ onCreateProject, projectsData, tasksData }) {
         ))}
       </div>
 
+      <section className="recent-projects" aria-label="Live Work Feed">
+        <div
+          className="section-heading"
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: "12px",
+            flexWrap: "wrap",
+          }}
+        >
+          <h2>{adminView ? "Live Work (All Persons)" : "My Live Work"}</h2>
+
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+              flexWrap: "wrap",
+            }}
+          >
+            <input
+              type="search"
+              value={localSearch}
+              onChange={(e) => setLocalSearch(e.target.value)}
+              placeholder="Search task, project, member..."
+              aria-label="Search live work"
+              style={{
+                padding: "6px 10px",
+                borderRadius: "8px",
+                border: "1px solid #cbd5e1",
+                backgroundColor: "#ffffff",
+                color: "#0f172a",
+                fontSize: "13px",
+                minWidth: "180px",
+              }}
+            />
+
+            <select
+              value={selectedStatus}
+              onChange={(e) => setSelectedStatus(e.target.value)}
+              aria-label="Filter live work by status"
+              style={{
+                padding: "6px 10px",
+                borderRadius: "8px",
+                border: "1px solid #cbd5e1",
+                backgroundColor: "#ffffff",
+                color: "#0f172a",
+                fontSize: "13px",
+              }}
+            >
+              <option value="ALL">All Status</option>
+              <option value="IN_PROGRESS">In Progress</option>
+              <option value="COMPLETED">Completed</option>
+            </select>
+
+            {adminView && memberFilterOptions.length > 1 && (
+              <select
+                value={selectedMember}
+                onChange={(e) => setSelectedMember(e.target.value)}
+                aria-label="Filter live work by member"
+                style={{
+                  padding: "6px 10px",
+                  borderRadius: "8px",
+                  border: "1px solid #cbd5e1",
+                  backgroundColor: "#ffffff",
+                  color: "#0f172a",
+                  fontSize: "13px",
+                }}
+              >
+                {memberFilterOptions.map((option) => (
+                  <option key={option} value={option}>
+                    {option === "ALL" ? "All Members" : option}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        </div>
+
+        <div className="project-list">
+          {loading && liveWorkFeed.length === 0 ? (
+            <p className="dashboard-subtitle">Loading live work...</p>
+          ) : liveWorkFeed.length === 0 ? (
+            <p className="dashboard-subtitle">
+              No matching live tasks or projects found.
+            </p>
+          ) : (
+            liveWorkFeed.slice(0, 10).map((item) => {
+              const isTaskItem = item.type === "Task";
+              return (
+                <div className="project-item" key={`${item.type}-${item.id}`}>
+                  <div className="project-info">
+                    <h3>
+                      [{item.type}] {item.title}
+                    </h3>
+                    <p>
+                      {item.projectName} • {item.member}
+                    </p>
+                  </div>
+
+                  <div
+                    className="project-progress"
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "8px",
+                    }}
+                  >
+                    <span
+                      className={`status-badge ${
+                        item.completed ? "status-completed" : "status-progress"
+                      }`}
+                    >
+                      {item.status}
+                    </span>
+
+                    {isTaskItem && typeof changeTaskStatus === "function" && (
+                      <select
+                        value={item.completed ? "Completed" : "In Progress"}
+                        disabled={updatingId === item.id}
+                        onChange={(e) =>
+                          handleQuickStatusChange(item.id, e.target.value)
+                        }
+                        aria-label={`Change status for ${item.title}`}
+                        style={{
+                          padding: "4px 8px",
+                          borderRadius: "6px",
+                          border: "1px solid #cbd5e1",
+                          backgroundColor: "#ffffff",
+                          color: "#0f172a",
+                          fontSize: "12px",
+                        }}
+                      >
+                        <option value="In Progress">In Progress</option>
+                        <option value="Completed">Completed</option>
+                      </select>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </section>
+
       <section className="recent-projects" aria-label="Recent Projects">
         <div className="section-heading">
-          <h2>Recent Projects</h2>
+          <h2>{adminView ? "Recent Projects (All)" : "My Recent Projects"}</h2>
           <Link to="/projects" className="view-all-link">
             View All
           </Link>
@@ -188,7 +553,10 @@ function DashboardLayout({ onCreateProject, projectsData, tasksData }) {
                 <div className="project-item" key={project.id}>
                   <div className="project-info">
                     <h3>{project.name}</h3>
-                    <p>{project.category}</p>
+                    <p>
+                      {project.category}
+                      {adminView ? ` • ${project.member}` : ""}
+                    </p>
                   </div>
 
                   <div className="project-progress">
@@ -222,6 +590,37 @@ function DashboardLayout({ onCreateProject, projectsData, tasksData }) {
                 </div>
               );
             })
+          )}
+        </div>
+      </section>
+
+      <section className="recent-projects" aria-label="Live Activity Timeline">
+        <div className="section-heading">
+          <h2>{adminView ? "Live Activity Log (All Team)" : "My Activity Log"}</h2>
+          <span style={{ fontSize: "12px", color: "#64748b" }}>Real-Time</span>
+        </div>
+
+        <div className="project-list">
+          {visibleActivityLogs.length === 0 ? (
+            <p className="dashboard-subtitle">No recent activity recorded yet.</p>
+          ) : (
+            visibleActivityLogs.map((log) => (
+              <div className="project-item" key={log.id}>
+                <div className="project-info">
+                  <h3 style={{ fontSize: "14px", fontWeight: 600 }}>
+                    {log.message}
+                  </h3>
+                  <p style={{ fontSize: "12px", color: "#64748b" }}>
+                    {new Date(log.timestamp).toLocaleTimeString([], {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      second: "2-digit",
+                    })}
+                  </p>
+                </div>
+                <span className="status-badge status-progress">Live</span>
+              </div>
+            ))
           )}
         </div>
       </section>
