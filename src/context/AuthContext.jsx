@@ -65,12 +65,30 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
+  const loginWithGoogle = useCallback(async (payload) => {
+    setAuthLoading(true);
+    setAuthError(null);
+    try {
+      const data = await authService.loginWithGoogle(payload);
+      const nextUser = data?.user ?? authService.getCurrentUser() ?? null;
+      setUser(nextUser);
+      return data;
+    } catch (err) {
+      const message = normalizeErrorMessage(err, "Unable to continue with Google.");
+      setAuthError(message);
+      throw new Error(message);
+    } finally {
+      setAuthLoading(false);
+    }
+  }, []);
+
   const updateProfile = useCallback((updatedFields = {}) => {
     setUser((prev) => {
       if (!prev) return prev;
       const nextUser = { ...prev, ...updatedFields };
       try {
         localStorage.setItem("workpulse_user", JSON.stringify(nextUser));
+        localStorage.setItem("workpulse_current_user", JSON.stringify(nextUser));
       } catch {
         // Ignore storage errors
       }
@@ -105,6 +123,7 @@ export function AuthProvider({ children }) {
       authError,
       login,
       register,
+      loginWithGoogle,
       updateProfile,
       logout,
       can,
@@ -116,6 +135,7 @@ export function AuthProvider({ children }) {
       authError,
       login,
       register,
+      loginWithGoogle,
       updateProfile,
       logout,
       can,

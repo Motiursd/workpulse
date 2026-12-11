@@ -2,6 +2,8 @@ import React, { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
+import { authService } from "../services/authService";
+import GoogleAuthButton from "../components/GoogleAuthButton";
 import "../styles/dashboard.css";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -41,6 +43,7 @@ function validateRegisterForm({
   role,
   password,
   confirmPassword,
+  emailVerified,
 }) {
   const fieldErrors = {};
   const cleanName = fullName.trim();
@@ -57,6 +60,9 @@ function validateRegisterForm({
   } else if (!EMAIL_REGEX.test(cleanEmail)) {
     fieldErrors.email =
       "Please enter a valid email address (e.g., name@example.com).";
+  } else if (!emailVerified) {
+    fieldErrors.email =
+      "Please verify your email address with the 6-digit code.";
   }
 
   if (!role || !role.trim()) {
@@ -85,6 +91,7 @@ const Register = () => {
 
   const {
     register,
+    loginWithGoogle,
     isAuthenticated,
     authLoading = false,
     authError = "",
@@ -93,6 +100,12 @@ const Register = () => {
 
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
+  const [otpCode, setOtpCode] = useState("");
+  const [otpSent, setOtpSent] = useState(false);
+  const [emailVerified, setEmailVerified] = useState(false);
+  const [otpInfo, setOtpInfo] = useState("");
+  const [otpLoading, setOtpLoading] = useState(false);
+
   const [role, setRole] = useState("Frontend Developer");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -110,7 +123,7 @@ const Register = () => {
   const [formError, setFormError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const isBusy = Boolean(submitting || authLoading);
+  const isBusy = Boolean(submitting || authLoading || otpLoading);
   const displayError = formError || authError;
 
   useEffect(() => {
@@ -135,6 +148,7 @@ const Register = () => {
     role,
     password,
     confirmPassword,
+    emailVerified,
     ...overrides,
   });
 
@@ -148,14 +162,24 @@ const Register = () => {
   const handleFieldChange = (field, value) => {
     resetExternalErrors();
 
-    const nextValues = getCurrentValues({ [field]: value });
-
+    let nextVerified = emailVerified;
+    if (field === "email") {
+      setEmail(value);
+      setEmailVerified(false);
+      setOtpSent(false);
+      setOtpCode("");
+      setOtpInfo("");
+      nextVerified = false;
+    }
     if (field === "fullName") setFullName(value);
-    if (field === "email") setEmail(value);
     if (field === "role") setRole(value);
     if (field === "password") setPassword(value);
     if (field === "confirmPassword") setConfirmPassword(value);
 
+    const nextValues = getCurrentValues({
+      [field]: value,
+      emailVerified: nextVerified,
+    });
     const nextValidation = validateRegisterForm(nextValues);
 
     setErrors((prev) => {
@@ -180,6 +204,75 @@ const Register = () => {
       ...prev,
       [field]: nextValidation[field] || "",
     }));
+  };
+
+  const handleSendOtp = async () => {
+    if (isBusy) return;
+    resetExternalErrors();
+    setOtpInfo("");
+    setTouched((prev) => ({ ...prev, email: true }));
+
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail)) {
+      setErrors((prev) => ({
+        ...prev,
+        email: "Please enter a valid email address first.",
+      }));
+      return;
+    }
+
+    setOtpLoading(true);
+    try {
+      const res = await authService.requestEmailVerificationCode({
+        email: cleanEmail,
+        purpose: "register",
+      });
+      setOtpSent(true);
+      setEmailVerified(false);
+      setErrors((prev) => ({ ...prev, email: "" }));
+      if (res?.previewCode) {
+        setOtpInfo(
+          `Code sent to ${cleanEmail} (Test code: ${res.previewCode})`
+        );
+      } else {
+        setOtpInfo(`6-digit verification code sent to ${cleanEmail}.`);
+      }
+      notifySuccess("6-digit verification code sent.");
+    } catch (err) {
+      setFormError(err?.message || "Failed to send verification code.");
+    } finally {
+      setOtpLoading(false);
+    }
+  };
+
+  const handleVerifyOtp = async () => {
+    if (isBusy) return;
+    resetExternalErrors();
+
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanCode = otpCode.trim();
+
+    if (!/^\d{6}$/.test(cleanCode)) {
+      setFormError("Please enter a valid 6-digit code.");
+      return;
+    }
+
+    setOtpLoading(true);
+    try {
+      await authService.verifyEmailCode({
+        email: cleanEmail,
+        code: cleanCode,
+      });
+      setEmailVerified(true);
+      setErrors((prev) => ({ ...prev, email: "" }));
+      setOtpInfo(`Verified: ${cleanEmail}`);
+      notifySuccess("Email address verified!");
+    } catch (err) {
+      setEmailVerified(false);
+      setFormError(err?.message || "Invalid or expired verification code.");
+    } finally {
+      setOtpLoading(false);
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -220,6 +313,7 @@ const Register = () => {
           email: cleanEmail,
           role,
           password,
+          emailVerified: true,
         })
       );
 
@@ -238,6 +332,26 @@ const Register = () => {
       setFormError(
         err?.message || "Unable to create account right now. Please try again."
       );
+      setSubmitting(false);
+    }
+  };
+
+  const handleGoogleCredential = async (credential) => {
+    if (isBusy || typeof loginWithGoogle !== "function") return;
+    resetExternalErrors();
+    setSubmitting(true);
+
+    try {
+      const result = await loginWithGoogle({ credential, role });
+      if (result && result.ok === false) {
+        setFormError(result.error || "Google sign-up failed.");
+        setSubmitting(false);
+        return;
+      }
+      notifySuccess("Welcome to WorkPulse! Signed in with Google.");
+      navigate("/", { replace: true });
+    } catch (err) {
+      setFormError(err?.message || "Unable to sign up with Google.");
       setSubmitting(false);
     }
   };
@@ -297,7 +411,7 @@ const Register = () => {
             Create WorkPulse Account
           </h1>
           <p style={{ margin: 0, fontSize: "14px", color: "#64748b" }}>
-            Sign up to manage your workspace, projects, and tasks.
+            Verify your email ownership or continue with Google.
           </p>
         </div>
 
@@ -343,17 +457,103 @@ const Register = () => {
             <label htmlFor="email" style={labelStyle}>
               Email Address
             </label>
-            <input
-              id="email"
-              name="email"
-              type="email"
-              value={email}
-              onChange={(e) => handleFieldChange("email", e.target.value)}
-              onBlur={() => handleFieldBlur("email")}
-              placeholder="name@example.com"
-              disabled={isBusy}
-              style={getInputStyle(Boolean(errors.email))}
-            />
+            <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+              <input
+                id="email"
+                name="email"
+                type="email"
+                value={email}
+                onChange={(e) => handleFieldChange("email", e.target.value)}
+                onBlur={() => handleFieldBlur("email")}
+                placeholder="name@example.com"
+                disabled={isBusy || emailVerified}
+                style={{
+                  ...getInputStyle(Boolean(errors.email)),
+                  flex: 1,
+                }}
+              />
+              <button
+                type="button"
+                onClick={handleSendOtp}
+                disabled={isBusy || emailVerified}
+                style={{
+                  padding: "10px 12px",
+                  borderRadius: "8px",
+                  border: "1px solid #cbd5e1",
+                  backgroundColor: emailVerified ? "#dcfce7" : "#f1f5f9",
+                  color: emailVerified ? "#15803d" : "#0f172a",
+                  fontSize: "13px",
+                  fontWeight: 600,
+                  whiteSpace: "nowrap",
+                  cursor: isBusy || emailVerified ? "default" : "pointer",
+                }}
+              >
+                {emailVerified
+                  ? "Verified"
+                  : otpSent
+                  ? "Resend Code"
+                  : "Send Code"}
+              </button>
+            </div>
+
+            {otpInfo && (
+              <p
+                style={{
+                  margin: "6px 0 0",
+                  fontSize: "12px",
+                  color: emailVerified ? "#15803d" : "#2563eb",
+                  fontWeight: 500,
+                }}
+              >
+                {otpInfo}
+              </p>
+            )}
+
+            {otpSent && !emailVerified && (
+              <div
+                style={{
+                  display: "flex",
+                  gap: "8px",
+                  marginTop: "8px",
+                  alignItems: "center",
+                }}
+              >
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={otpCode}
+                  onChange={(e) =>
+                    setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+                  }
+                  placeholder="6-digit code"
+                  disabled={isBusy}
+                  style={{ ...getInputStyle(false), flex: 1 }}
+                />
+                <button
+                  type="button"
+                  onClick={handleVerifyOtp}
+                  disabled={isBusy || otpCode.length !== 6}
+                  style={{
+                    padding: "10px 14px",
+                    borderRadius: "8px",
+                    border: "none",
+                    backgroundColor:
+                      otpCode.length === 6 && !isBusy ? "#0f172a" : "#94a3b8",
+                    color: "#ffffff",
+                    fontSize: "13px",
+                    fontWeight: 600,
+                    cursor:
+                      otpCode.length === 6 && !isBusy
+                        ? "pointer"
+                        : "not-allowed",
+                  }}
+                >
+                  Verify
+                </button>
+              </div>
+            )}
+
             {errors.email && <p style={fieldErrorStyle}>{errors.email}</p>}
           </div>
 
@@ -521,6 +721,29 @@ const Register = () => {
             {isBusy ? "Creating account..." : "Create Account"}
           </button>
         </form>
+
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "12px",
+            margin: "18px 0 14px",
+            color: "#94a3b8",
+            fontSize: "12px",
+            fontWeight: 600,
+          }}
+        >
+          <span style={{ flex: 1, height: "1px", backgroundColor: "#e2e8f0" }} />
+          <span>OR</span>
+          <span style={{ flex: 1, height: "1px", backgroundColor: "#e2e8f0" }} />
+        </div>
+
+        <GoogleAuthButton
+          text="signup_with"
+          disabled={isBusy}
+          onCredential={handleGoogleCredential}
+          onError={(msg) => setFormError(msg)}
+        />
 
         <p
           style={{

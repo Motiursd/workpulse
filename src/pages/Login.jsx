@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
+import GoogleAuthButton from "../components/GoogleAuthButton";
 import "../styles/dashboard.css";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -34,6 +35,7 @@ const Login = () => {
 
   const {
     login,
+    loginWithGoogle,
     isAuthenticated,
     authLoading = false,
     authError = "",
@@ -141,6 +143,27 @@ const Login = () => {
       setFormError(
         err?.message || "Unable to sign in right now. Please try again."
       );
+      setSubmitting(false);
+    }
+  };
+
+  const handleGoogleCredential = async (credential) => {
+    if (isBusy || typeof loginWithGoogle !== "function") return;
+    resetExternalErrors();
+    setSubmitting(true);
+
+    try {
+      const result = await loginWithGoogle({ credential });
+      if (result && result.ok === false) {
+        setFormError(result.error || "Google sign-in failed.");
+        setSubmitting(false);
+        return;
+      }
+      const userName = result?.user?.name || result?.user?.email || "there";
+      notifySuccess(`Signed in with Google as ${userName}!`);
+      navigate(redirectTo, { replace: true });
+    } catch (err) {
+      setFormError(err?.message || "Unable to sign in with Google.");
       setSubmitting(false);
     }
   };
@@ -365,6 +388,29 @@ const Login = () => {
             {isBusy ? "Signing in..." : "Sign In"}
           </button>
         </form>
+
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "12px",
+            margin: "18px 0 14px",
+            color: "#94a3b8",
+            fontSize: "12px",
+            fontWeight: 600,
+          }}
+        >
+          <span style={{ flex: 1, height: "1px", backgroundColor: "#e2e8f0" }} />
+          <span>OR</span>
+          <span style={{ flex: 1, height: "1px", backgroundColor: "#e2e8f0" }} />
+        </div>
+
+        <GoogleAuthButton
+          text="signin_with"
+          disabled={isBusy}
+          onCredential={handleGoogleCredential}
+          onError={(msg) => setFormError(msg)}
+        />
 
         <footer
           style={{
