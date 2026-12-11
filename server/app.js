@@ -13,6 +13,8 @@ const dbFilePath = path.resolve(__dirname, 'workpulse-db.json');
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const OTP_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const VERIFIED_WINDOW_MS = 15 * 60 * 1000; // 15 minutes after OTP verify
+const ONLINE_TTL_MS = 90 * 1000; // 90 seconds without heartbeat -> offline
+const CLEANUP_INTERVAL_MS = 30 * 1000; // check every 30 seconds
 
 const ADMIN_EMAILS = ['motiur0883@gmail.com'];
 
@@ -47,9 +49,14 @@ const DEFAULT_TASKS = [
 
 const otpStore = new Map(); // email -> { code, expiresAt, verified, verifiedAt }
 const usersByEmail = new Map(); // email -> userRecord
+const onlineUsers = new Map(); // normalizedEmail -> { email, name, role, provider, lastSeen }
 let projectsStore = [];
 let tasksStore = [];
 const liveSubscribers = new Set();
+
+function normalizeEmail(email) {
+  return String(email || '').trim().toLowerCase();
+}
 
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -68,22 +75,20 @@ function verifyPassword(password, storedHash) {
 }
 
 function resolveServerRole(email, requestedRole = 'member') {
-  const normalizedEmail = String(email || '').trim().toLowerCase();
+  const normalizedEmail = normalizeEmail(email);
   if (
     ADMIN_EMAILS.includes(normalizedEmail) ||
     String(requestedRole || '').trim().toLowerCase() === 'admin'
   ) {
     return 'admin';
   }
-  return String(requestedRole || 'member').trim() || 'member';
+  return String(requestedRole || 'member').trim().toLowerCase() || 'member';
 }
 
 function isAdminRequest(req) {
-  const requesterEmail = String(
+  const requesterEmail = normalizeEmail(
     req.headers['x-user-email'] || req.body?.userEmail || req.query?.userEmail || ''
-  )
-    .trim()
-    .toLowerCase();
+  );
   const requesterRole = String(
     req.headers['x-user-role'] || req.body?.role || req.query?.role || ''
   )
@@ -91,6 +96,76 @@ function isAdminRequest(req) {
     .toLowerCase();
 
   return ADMIN_EMAILS.includes(requesterEmail) || requesterRole === 'admin';
+}
+
+function formatNameFromEmail(email) {
+  const rawName = String(email || '').split('@')[0] || 'WorkPulse Member';
+  return (
+    rawName
+      .replace(/[._-]+/g, ' ')
+      .replace(/\b\w/g, (ch) => ch.toUpperCase())
+      .trim() || 'WorkPulse Member'
+  );
+}
+
+function upsertOnlineUser(user) {
+  const email = normalizeEmail(user?.email);
+  if (!email) return null;
+
+  const prev = onlineUsers.get(email);
+  const role = resolveServerRole(email, user?.role ?? prev?.role ?? 'member');
+  const name =
+    String(user?.name ?? prev?.name ?? '').trim() || formatNameFromEmail(email);
+  const provider = String(user?.provider ?? prev?.provider ?? 'email').trim();
+
+  const record = {
+    email,
+    name,
+    role,
+    provider,
+    lastSeen: Date.now(),
+  };
+
+  onlineUsers.set(email, record);
+  return record;
+}
+
+function removeOnlineUser(email) {
+  const normalized = normalizeEmail(email);
+  if (!normalized) return false;
+  return onlineUsers.delete(normalized);
+}
+
+function pruneStaleOnlineUsers(now = Date.now()) {
+  let removedAny = false;
+  for (const [email, entry] of onlineUsers.entries()) {
+    if (!entry || now - Number(entry.lastSeen || 0) > ONLINE_TTL_MS) {
+      onlineUsers.delete(email);
+      removedAny = true;
+    }
+  }
+  return removedAny;
+}
+
+function getOnlineSnapshot() {
+  pruneStaleOnlineUsers();
+  const list = Array.from(onlineUsers.values()).map((u) => ({
+    email: u.email,
+    name: u.name,
+    role: u.role,
+    provider: u.provider,
+    lastSeen: u.lastSeen,
+  }));
+
+  const membersOnline = list.filter((u) => u.role !== 'admin').length;
+  const adminsOnline = list.filter((u) => u.role === 'admin').length;
+
+  return {
+    onlineUsers: list,
+    totalOnline: list.length,
+    membersOnline,
+    adminsOnline,
+  };
 }
 
 function saveDbToDisk() {
@@ -122,7 +197,7 @@ function loadDbFromDisk() {
     usersByEmail.clear();
     if (Array.isArray(parsed?.users)) {
       for (const u of parsed.users) {
-        const email = String(u?.email || '').trim().toLowerCase();
+        const email = normalizeEmail(u?.email);
         if (email) {
           usersByEmail.set(email, {
             ...u,
@@ -148,20 +223,46 @@ function loadDbFromDisk() {
 
 loadDbFromDisk();
 
+function sendToSubscriber(res, eventName, data) {
+  res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+
 function broadcastLiveEvent(payload = {}) {
-  const message = `event: live-update\ndata: ${JSON.stringify({
+  const data = {
     ...payload,
     timestamp: Date.now(),
-  })}\n\n`;
+  };
 
   for (const res of liveSubscribers) {
     try {
-      res.write(message);
+      sendToSubscriber(res, 'live-update', data);
     } catch {
       liveSubscribers.delete(res);
     }
   }
 }
+
+function broadcastOnlineUsers() {
+  const snapshot = getOnlineSnapshot();
+  const payload = {
+    ...snapshot,
+    timestamp: Date.now(),
+  };
+
+  for (const res of liveSubscribers) {
+    try {
+      sendToSubscriber(res, 'online-users', payload);
+    } catch {
+      liveSubscribers.delete(res);
+    }
+  }
+}
+
+setInterval(() => {
+  if (pruneStaleOnlineUsers()) {
+    broadcastOnlineUsers();
+  }
+}, CLEANUP_INTERVAL_MS).unref?.();
 
 function generateSixDigitCode() {
   return String(crypto.randomInt(100000, 999999));
@@ -179,7 +280,7 @@ function issueSessionToken(email) {
 }
 
 function toPublicUser(record) {
-  const normalizedEmail = String(record.email || '').trim().toLowerCase();
+  const normalizedEmail = normalizeEmail(record.email);
   return {
     id: record.id,
     name: record.name,
@@ -189,16 +290,6 @@ function toPublicUser(record) {
     provider: record.provider || 'email',
     emailVerified: Boolean(record.emailVerified),
   };
-}
-
-function formatNameFromEmail(email) {
-  const rawName = String(email || '').split('@')[0] || 'WorkPulse Member';
-  return (
-    rawName
-      .replace(/[._-]+/g, ' ')
-      .replace(/\b\w/g, (ch) => ch.toUpperCase())
-      .trim() || 'WorkPulse Member'
-  );
 }
 
 async function trySendEmailViaSmtp({ to, code }) {
@@ -260,7 +351,7 @@ async function verifyGoogleCredential(credential) {
     throw new Error('Google token audience does not match WorkPulse Client ID.');
   }
 
-  const email = String(info.email || '').trim().toLowerCase();
+  const email = normalizeEmail(info.email);
   if (!email || info.email_verified === 'false' || info.email_verified === false) {
     throw new Error('Google account email is not verified.');
   }
@@ -288,6 +379,18 @@ export function createApp(clientUrl) {
     })
   );
   app.use(express.json());
+  app.use(express.text({ type: ['text/plain', 'application/json'] }));
+
+  app.use((req, res, next) => {
+    if (typeof req.body === 'string' && req.body.trim()) {
+      try {
+        req.body = JSON.parse(req.body);
+      } catch {
+        // keep string body if not valid JSON
+      }
+    }
+    next();
+  });
 
   app.get('/health', (req, res) => {
     res.status(200).json({ status: 'ok' });
@@ -295,7 +398,7 @@ export function createApp(clientUrl) {
 
   // 1. Send 6-digit email verification code
   app.post('/api/auth/send-otp', async (req, res) => {
-    const email = String(req.body?.email || '').trim().toLowerCase();
+    const email = normalizeEmail(req.body?.email);
     if (!email || !EMAIL_REGEX.test(email)) {
       return res.status(400).json({ error: 'Please enter a valid email address.' });
     }
@@ -331,7 +434,7 @@ export function createApp(clientUrl) {
 
   // 2. Verify 6-digit email code
   app.post('/api/auth/verify-otp', (req, res) => {
-    const email = String(req.body?.email || '').trim().toLowerCase();
+    const email = normalizeEmail(req.body?.email);
     const code = String(req.body?.code || '').trim();
 
     if (!email || !EMAIL_REGEX.test(email)) {
@@ -368,7 +471,7 @@ export function createApp(clientUrl) {
   // 3. Register with verified email + hashed password (>= 6 chars)
   app.post('/api/auth/register', (req, res) => {
     const name = String(req.body?.name || req.body?.fullName || '').trim();
-    const email = String(req.body?.email || '').trim().toLowerCase();
+    const email = normalizeEmail(req.body?.email);
     const password = String(req.body?.password || '');
     const role = resolveServerRole(email, req.body?.role || 'member');
 
@@ -412,17 +515,21 @@ export function createApp(clientUrl) {
     otpStore.delete(email);
     saveDbToDisk();
 
+    const publicUser = toPublicUser(newUser);
+    upsertOnlineUser(publicUser);
+    broadcastOnlineUsers();
+
     const token = issueSessionToken(email);
     return res.status(201).json({
       ok: true,
-      user: toPublicUser(newUser),
+      user: publicUser,
       token,
     });
   });
 
   // 4. Login with registered email + password check
   app.post('/api/auth/login', (req, res) => {
-    const email = String(req.body?.email || '').trim().toLowerCase();
+    const email = normalizeEmail(req.body?.email);
     const password = String(req.body?.password || '');
 
     if (!email || !EMAIL_REGEX.test(email)) {
@@ -458,10 +565,14 @@ export function createApp(clientUrl) {
     usersByEmail.set(email, updatedUser);
     saveDbToDisk();
 
+    const publicUser = toPublicUser(updatedUser);
+    upsertOnlineUser(publicUser);
+    broadcastOnlineUsers();
+
     const token = issueSessionToken(email);
     return res.status(200).json({
       ok: true,
-      user: toPublicUser(updatedUser),
+      user: publicUser,
       token,
     });
   });
@@ -470,13 +581,13 @@ export function createApp(clientUrl) {
   app.post('/api/auth/google', async (req, res) => {
     try {
       const credential = req.body?.credential;
-      const requestedRole = String(req.body?.role || 'Frontend Developer').trim();
+      const requestedRole = String(req.body?.role || 'member').trim();
 
       const googleProfile = await verifyGoogleCredential(credential);
       const existingUser = usersByEmail.get(googleProfile.email);
       const resolvedRole = resolveServerRole(
         googleProfile.email,
-        existingUser?.role || requestedRole || 'Frontend Developer'
+        existingUser?.role || requestedRole || 'member'
       );
 
       let activeRecord;
@@ -506,11 +617,15 @@ export function createApp(clientUrl) {
       usersByEmail.set(googleProfile.email, activeRecord);
       saveDbToDisk();
 
+      const publicUser = toPublicUser(activeRecord);
+      upsertOnlineUser(publicUser);
+      broadcastOnlineUsers();
+
       const token = issueSessionToken(googleProfile.email);
 
       return res.status(200).json({
         ok: true,
-        user: toPublicUser(activeRecord),
+        user: publicUser,
         token,
       });
     } catch (err) {
@@ -520,21 +635,80 @@ export function createApp(clientUrl) {
     }
   });
 
+  // 6. Heartbeat to keep active user online
+  app.post('/api/auth/heartbeat', (req, res) => {
+    const email = normalizeEmail(
+      req.body?.email || req.headers['x-user-email'] || ''
+    );
+    if (!email) {
+      return res.status(400).json({ error: 'User email is required.' });
+    }
+
+    const storedUser = usersByEmail.get(email);
+    const record = upsertOnlineUser({
+      email,
+      name: req.body?.name || storedUser?.name,
+      role: req.body?.role || req.headers['x-user-role'] || storedUser?.role || 'member',
+      provider: storedUser?.provider || 'email',
+    });
+
+    broadcastOnlineUsers();
+    return res.status(200).json({
+      ok: true,
+      user: record,
+      ...getOnlineSnapshot(),
+    });
+  });
+
+  // 7. Logout & remove from online users
   app.post('/api/auth/logout', (req, res) => {
-    return res.status(200).json({ ok: true });
+    const email = normalizeEmail(
+      req.body?.email || req.headers['x-user-email'] || req.query?.email || ''
+    );
+    const removed = email ? removeOnlineUser(email) : false;
+    if (removed) {
+      broadcastOnlineUsers();
+    }
+    return res.status(200).json({ ok: true, ...getOnlineSnapshot() });
+  });
+
+  // 8. Fetch current online users snapshot
+  app.get('/api/online-users', (req, res) => {
+    return res.status(200).json(getOnlineSnapshot());
   });
 
   // Real-Time Server-Sent Events (SSE) stream
   app.get('/api/live/stream', (req, res) => {
+    const queryEmail = normalizeEmail(req.query?.email);
+    const queryName = String(req.query?.name || '').trim();
+    const queryRole = String(req.query?.role || '').trim();
+
+    if (queryEmail) {
+      const storedUser = usersByEmail.get(queryEmail);
+      upsertOnlineUser({
+        email: queryEmail,
+        name: queryName || storedUser?.name,
+        role: queryRole || storedUser?.role || 'member',
+        provider: storedUser?.provider || 'email',
+      });
+    }
+
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders?.();
 
-    res.write(
-      `event: connected\ndata: ${JSON.stringify({ ok: true, at: Date.now() })}\n\n`
-    );
+    sendToSubscriber(res, 'connected', { ok: true, at: Date.now() });
+    sendToSubscriber(res, 'online-users', {
+      ...getOnlineSnapshot(),
+      timestamp: Date.now(),
+    });
+
     liveSubscribers.add(res);
+
+    if (queryEmail) {
+      broadcastOnlineUsers();
+    }
 
     const keepAlive = setInterval(() => {
       try {
@@ -567,7 +741,7 @@ export function createApp(clientUrl) {
       progress: Number.isFinite(Number(body.progress)) ? Number(body.progress) : 0,
       status: String(body.status || 'In Progress').trim(),
       userId: String(body.userId || '').trim(),
-      userEmail: String(body.userEmail || body.email || '').trim().toLowerCase(),
+      userEmail: normalizeEmail(body.userEmail || body.email || ''),
       assignee: String(body.assignee || body.userName || 'Team Member').trim(),
       updatedAt: new Date().toISOString(),
     };
@@ -622,7 +796,7 @@ export function createApp(clientUrl) {
       status: String(body.status || 'In Progress').trim(),
       completed: Boolean(body.completed),
       userId: String(body.userId || '').trim(),
-      userEmail: String(body.userEmail || body.email || '').trim().toLowerCase(),
+      userEmail: normalizeEmail(body.userEmail || body.email || ''),
       assignee: String(body.assignee || body.userName || 'Team Member').trim(),
       updatedAt: new Date().toISOString(),
     };

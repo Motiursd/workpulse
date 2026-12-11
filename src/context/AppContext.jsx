@@ -14,6 +14,13 @@ const AppContext = createContext(null);
 
 const API_BASE = import.meta.env.VITE_API_URL || "";
 const ADMIN_EMAIL = "motiur0883@gmail.com";
+const HEARTBEAT_INTERVAL_MS = 40 * 1000;
+
+function checkIsAdmin(user) {
+  const role = String(user?.role || "").trim().toLowerCase();
+  const email = String(user?.email || "").trim().toLowerCase();
+  return role === "admin" || email === ADMIN_EMAIL;
+}
 
 function formatActionLabel(entity, action, item) {
   const title = item?.title || item?.name || "an item";
@@ -39,10 +46,14 @@ export function AppProvider({ children }) {
   const auth = useAuth();
   const toast = useToast();
   const user = auth?.user;
+  const isAdmin = checkIsAdmin(user);
 
   const [projects, setProjects] = useState([]);
   const [tasks, setTasks] = useState([]);
   const [activityLogs, setActivityLogs] = useState([]);
+  const [onlineUsers, setOnlineUsers] = useState([]);
+  const [onlineCount, setOnlineCount] = useState(0);
+  const [onlineMembersCount, setOnlineMembersCount] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -62,6 +73,61 @@ export function AppProvider({ children }) {
       ...prev.slice(0, 29),
     ]);
   }, []);
+
+  const applyOnlineSnapshot = useCallback((snapshot) => {
+    const list = Array.isArray(snapshot?.onlineUsers) ? snapshot.onlineUsers : [];
+    const members = list.filter(
+      (u) => String(u?.role || "").trim().toLowerCase() !== "admin"
+    );
+
+    setOnlineUsers(list);
+    setOnlineCount(
+      typeof snapshot?.totalOnline === "number" ? snapshot.totalOnline : list.length
+    );
+    setOnlineMembersCount(
+      typeof snapshot?.membersOnline === "number"
+        ? snapshot.membersOnline
+        : members.length
+    );
+  }, []);
+
+  const refreshOnlineUsers = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/online-users`);
+      if (!res.ok) return;
+      const data = await res.json();
+      applyOnlineSnapshot(data);
+    } catch {
+      // ignore transient presence fetch error
+    }
+  }, [applyOnlineSnapshot]);
+
+  const sendHeartbeat = useCallback(async (currentUser) => {
+    const email = String(currentUser?.email || "").trim().toLowerCase();
+    if (!email) return;
+
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/heartbeat`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-user-email": email,
+          "x-user-role": String(currentUser?.role || "member").trim().toLowerCase(),
+        },
+        body: JSON.stringify({
+          email,
+          name: currentUser?.name || "",
+          role: currentUser?.role || "member",
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        applyOnlineSnapshot(data);
+      }
+    } catch {
+      // ignore heartbeat network error
+    }
+  }, [applyOnlineSnapshot]);
 
   const refreshAll = useCallback(async () => {
     setLoading(true);
@@ -112,20 +178,67 @@ export function AppProvider({ children }) {
 
         setActivityLogs(seededLogs);
       }
+
+      await refreshOnlineUsers();
     } catch (err) {
       setError(err?.message || "Unable to load workspace data.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [refreshOnlineUsers]);
 
   useEffect(() => {
     refreshAll();
   }, [refreshAll]);
 
+  // Presence heartbeat & tab close cleanup for logged-in user
+  useEffect(() => {
+    const email = String(user?.email || "").trim().toLowerCase();
+    if (!email) return;
+
+    sendHeartbeat(user);
+
+    const intervalId = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        sendHeartbeat(user);
+      }
+    }, HEARTBEAT_INTERVAL_MS);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        sendHeartbeat(user);
+      }
+    };
+
+    const handlePageHide = () => {
+      const payload = JSON.stringify({ email });
+      if (typeof navigator?.sendBeacon === "function") {
+        const blob = new Blob([payload], { type: "application/json" });
+        navigator.sendBeacon(`${API_BASE}/api/auth/logout`, blob);
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("pagehide", handlePageHide);
+
+    return () => {
+      clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("pagehide", handlePageHide);
+    };
+  }, [user, sendHeartbeat]);
+
   // Real-time Server-Sent Events (SSE) subscription
   useEffect(() => {
-    const streamUrl = `${API_BASE}/api/live/stream`;
+    const params = new URLSearchParams();
+    if (user?.email) params.set("email", String(user.email).trim().toLowerCase());
+    if (user?.name) params.set("name", String(user.name).trim());
+    if (user?.role) params.set("role", String(user.role).trim());
+
+    const queryString = params.toString();
+    const streamUrl = `${API_BASE}/api/live/stream${
+      queryString ? `?${queryString}` : ""
+    }`;
     const eventSource = new EventSource(streamUrl);
 
     const handleLiveUpdate = (event) => {
@@ -160,13 +273,33 @@ export function AppProvider({ children }) {
       }
     };
 
+    const handleOnlineUsersUpdate = (event) => {
+      try {
+        const payload = JSON.parse(event.data || "{}");
+        applyOnlineSnapshot(payload);
+      } catch {
+        refreshOnlineUsers();
+      }
+    };
+
     eventSource.addEventListener("live-update", handleLiveUpdate);
+    eventSource.addEventListener("online-users", handleOnlineUsersUpdate);
 
     return () => {
       eventSource.removeEventListener("live-update", handleLiveUpdate);
+      eventSource.removeEventListener("online-users", handleOnlineUsersUpdate);
       eventSource.close();
     };
-  }, [refreshAll, pushActivity, toast, user?.email]);
+  }, [
+    user?.email,
+    user?.name,
+    user?.role,
+    refreshAll,
+    refreshOnlineUsers,
+    applyOnlineSnapshot,
+    pushActivity,
+    toast,
+  ]);
 
   const addProject = useCallback(
     async (projectInput) => {
@@ -250,9 +383,9 @@ export function AppProvider({ children }) {
     async (id) => {
       const role = String(user?.role || "").trim().toLowerCase();
       const email = String(user?.email || "").trim().toLowerCase();
-      const isAdmin = role === "admin" || email === ADMIN_EMAIL;
+      const allowed = role === "admin" || email === ADMIN_EMAIL;
 
-      if (!isAdmin) {
+      if (!allowed) {
         throw new Error("Only Admin can delete tasks.");
       }
 
@@ -280,9 +413,14 @@ export function AppProvider({ children }) {
       projects,
       tasks,
       activityLogs,
+      onlineUsers,
+      onlineCount,
+      onlineMembersCount,
+      isAdmin,
       loading,
       error,
       refreshAll,
+      refreshOnlineUsers,
       addProject,
       updateProject,
       deleteProject,
@@ -294,9 +432,14 @@ export function AppProvider({ children }) {
       projects,
       tasks,
       activityLogs,
+      onlineUsers,
+      onlineCount,
+      onlineMembersCount,
+      isAdmin,
       loading,
       error,
       refreshAll,
+      refreshOnlineUsers,
       addProject,
       updateProject,
       deleteProject,

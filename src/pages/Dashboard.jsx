@@ -4,6 +4,8 @@ import { useAuth } from "../context/AuthContext";
 import { useApp } from "../context/AppContext";
 import "../styles/dashboard.css";
 
+const API_BASE = import.meta.env.VITE_API_URL || "";
+
 const fallbackProjects = [
   {
     id: 1,
@@ -46,12 +48,35 @@ const Dashboard = () => {
     projects: contextProjects,
     tasks: contextTasks,
     teamMembers,
+    onlineUsers,
+    onlineCount,
+    onlineMembersCount,
+    isAdmin,
     workspaceSettings,
     searchQuery,
     setSearchQuery,
   } = useApp();
 
   const compactCards = Boolean(workspaceSettings?.compactCards);
+
+  const handleLogoutClick = async () => {
+    const email = String(user?.email || "").trim().toLowerCase();
+    if (email) {
+      try {
+        await fetch(`${API_BASE}/api/auth/logout`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-user-email": email,
+          },
+          body: JSON.stringify({ email }),
+        });
+      } catch {
+        // proceed with local logout even if request fails
+      }
+    }
+    logout?.();
+  };
 
   const activeProjects = useMemo(() => {
     const base =
@@ -74,11 +99,20 @@ const Dashboard = () => {
     const totalTasks = tasksList.length;
     const completedTasks = tasksList.filter((t) => {
       const st = String(t?.status || "").toLowerCase();
-      return st === "completed" || st === "done" || st === "shipped" || Boolean(t?.completed);
+      return (
+        st === "completed" ||
+        st === "done" ||
+        st === "shipped" ||
+        Boolean(t?.completed)
+      );
     }).length;
     const pendingTasks = Math.max(0, totalTasks - completedTasks);
     const completionPct =
       totalTasks > 0 ? ((completedTasks / totalTasks) * 100).toFixed(1) : "0.0";
+
+    const liveMembersValue =
+      typeof onlineMembersCount === "number" ? onlineMembersCount : 0;
+    const liveTotalValue = typeof onlineCount === "number" ? onlineCount : 0;
 
     const nextStats = [
       {
@@ -109,10 +143,25 @@ const Dashboard = () => {
         trend: pendingTasks > 0 ? "Needs attention" : "All caught up",
         color: "amber",
       },
+      {
+        id: "online-members",
+        label: "Online Members",
+        value: liveMembersValue,
+        trend: `${liveTotalValue} total online now`,
+        color: "green",
+      },
     ];
 
     return { stats: nextStats };
-  }, [contextProjects, contextTasks, teamMembers]);
+  }, [
+    contextProjects,
+    contextTasks,
+    teamMembers,
+    onlineMembersCount,
+    onlineCount,
+  ]);
+
+  const safeOnlineUsers = Array.isArray(onlineUsers) ? onlineUsers : [];
 
   return (
     <div className="dashboard-page dashboard">
@@ -146,7 +195,7 @@ const Dashboard = () => {
           {isAuthenticated && (
             <button
               type="button"
-              onClick={logout}
+              onClick={handleLogoutClick}
               className="btn-secondary"
             >
               Logout
@@ -166,31 +215,87 @@ const Dashboard = () => {
         ))}
       </div>
 
+      {isAdmin && safeOnlineUsers.length > 0 && (
+        <div
+          className="dashboard-card"
+          style={{ marginTop: "16px", padding: "14px 18px" }}
+        >
+          <div
+            style={{
+              fontSize: "13px",
+              fontWeight: 600,
+              color: "#0f172a",
+              marginBottom: "8px",
+            }}
+          >
+            Currently Logged-in Users ({safeOnlineUsers.length})
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+            {safeOnlineUsers.map((ou) => (
+              <span
+                key={ou.email}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  padding: "4px 10px",
+                  borderRadius: "999px",
+                  fontSize: "12px",
+                  fontWeight: 500,
+                  backgroundColor: "#f0fdf4",
+                  color: "#15803d",
+                  border: "1px solid #bbf7d0",
+                }}
+              >
+                <span>●</span>
+                <span>{ou.name || ou.email}</span>
+                <span>({ou.role || "member"})</span>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Projects & Activity Section */}
-      <div className="dashboard-main-grid dashboard-content-grid" style={{ marginTop: "24px" }}>
+      <div
+        className="dashboard-main-grid dashboard-content-grid"
+        style={{ marginTop: "24px" }}
+      >
         <div className="dashboard-card dashboard-panel">
           <div className="card-header panel-header">
             <h3>Projects</h3>
-            <Link to="/projects" className="view-all-link">View all</Link>
+            <Link to="/projects" className="view-all-link">
+              View all
+            </Link>
           </div>
 
           {activeProjects.length === 0 ? (
             <p>No matching projects found.</p>
           ) : (
-            <div className="project-list" style={{ gap: compactCards ? "8px" : "12px" }}>
+            <div
+              className="project-list"
+              style={{ gap: compactCards ? "8px" : "12px" }}
+            >
               {activeProjects.map((project, idx) => {
                 const rawPct = Number(project?.progress ?? 0);
-                const pct = Number.isNaN(rawPct) ? 0 : Math.max(0, Math.min(100, rawPct));
-                const isCompleted = project?.status === "Completed" || pct === 100;
+                const pct = Number.isNaN(rawPct)
+                  ? 0
+                  : Math.max(0, Math.min(100, rawPct));
+                const isCompleted =
+                  project?.status === "Completed" || pct === 100;
 
                 return (
                   <div
                     key={project?.id ?? idx}
                     className="project-item"
-                    style={compactCards ? { padding: "10px 14px" } : undefined}
+                    style={
+                      compactCards ? { padding: "10px 14px" } : undefined
+                    }
                   >
                     <div className="project-info">
-                      <h4>{project?.name || project?.title || "Untitled Project"}</h4>
+                      <h4>
+                        {project?.name || project?.title || "Untitled Project"}
+                      </h4>
                       <p>
                         {project?.category || "General"} • Lead:{" "}
                         <strong>{project?.lead || "Unassigned"}</strong>
@@ -205,7 +310,8 @@ const Dashboard = () => {
                             isCompleted ? "status-completed" : "status-progress"
                           }`}
                         >
-                          {project?.status || (isCompleted ? "Completed" : "In Progress")}
+                          {project?.status ||
+                            (isCompleted ? "Completed" : "In Progress")}
                         </span>
                         <span className="progress-percent">{pct}%</span>
                       </div>
