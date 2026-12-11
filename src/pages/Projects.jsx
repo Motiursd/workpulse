@@ -1,8 +1,17 @@
 import React, { useState } from "react";
 import "../styles/dashboard.css";
+import { useAuth } from "../context/AuthContext";
 import { useApp } from "../context/AppContext";
 import { useToast } from "../context/ToastContext";
 import ConfirmDialog from "../components/ConfirmDialog";
+
+const ADMIN_EMAIL = "motiur0883@gmail.com";
+
+function checkIsAdmin(user) {
+  const role = String(user?.role || "").trim().toLowerCase();
+  const email = String(user?.email || "").trim().toLowerCase();
+  return role === "admin" || email === ADMIN_EMAIL;
+}
 
 const emptyForm = {
   name: "",
@@ -14,6 +23,9 @@ const emptyForm = {
 };
 
 const Projects = () => {
+  const auth = useAuth();
+  const isAdmin = checkIsAdmin(auth?.user);
+
   const {
     projects,
     loading,
@@ -63,11 +75,21 @@ const Projects = () => {
   };
 
   const requestDelete = (project) => {
+    if (!isAdmin) {
+      showToast("Only Admin can delete projects.", "error");
+      return;
+    }
     if (!project || deletingId !== null) return;
     setPendingDeleteProject(project);
   };
 
   const handleConfirmDelete = async () => {
+    if (!isAdmin) {
+      showToast("Only Admin can delete projects.", "error");
+      setPendingDeleteProject(null);
+      return;
+    }
+
     const target = pendingDeleteProject;
     if (!target || deletingId !== null) return;
 
@@ -397,15 +419,18 @@ const Projects = () => {
                       >
                         Edit
                       </button>
-                      <button
-                        type="button"
-                        className="btn-secondary"
-                        disabled={deletingId === project.id}
-                        onClick={() => requestDelete(project)}
-                        style={{ color: "#dc2626", borderColor: "#fecaca" }}
-                      >
-                        {deletingId === project.id ? "Deleting..." : "Delete"}
-                      </button>
+
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          disabled={deletingId === project.id}
+                          onClick={() => requestDelete(project)}
+                          style={{ color: "#dc2626", borderColor: "#fecaca" }}
+                        >
+                          {deletingId === project.id ? "Deleting..." : "Delete"}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -415,23 +440,25 @@ const Projects = () => {
         </div>
       </div>
 
-      <ConfirmDialog
-        isOpen={Boolean(pendingDeleteProject)}
-        title="Delete Project"
-        message={`Delete "${
-          pendingDeleteProject?.name || pendingDeleteProject?.title || "this project"
-        }"? This action cannot be undone.`}
-        confirmLabel="Delete"
-        cancelLabel="Cancel"
-        danger={true}
-        loading={deletingId !== null}
-        onConfirm={handleConfirmDelete}
-        onCancel={() => {
-          if (deletingId === null) setPendingDeleteProject(null);
-        }}
-      />
+      {isAdmin && (
+        <ConfirmDialog
+          isOpen={Boolean(pendingDeleteProject)}
+          title="Delete Project"
+          message={`Delete "${
+            pendingDeleteProject?.name || pendingDeleteProject?.title || "this project"
+          }"? This action cannot be undone.`}
+          confirmLabel="Delete"
+          cancelLabel="Cancel"
+          danger={true}
+          loading={deletingId !== null}
+          onConfirm={handleConfirmDelete}
+          onCancel={() => {
+            if (deletingId === null) setPendingDeleteProject(null);
+          }}
+        />
+      )}
     </div>
   );
-}
+};
 
 export default Projects;

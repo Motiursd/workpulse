@@ -1,16 +1,24 @@
 import React, { useEffect, useMemo, useState } from "react";
 import "../styles/dashboard.css";
+import { useAuth } from "../context/AuthContext";
 import { useApp } from "../context/AppContext";
 import { useToast } from "../context/ToastContext";
 import TaskFilterBar from "../components/TaskFilterBar";
 import ConfirmDialog from "../components/ConfirmDialog";
 
+const ADMIN_EMAIL = "motiur0883@gmail.com";
 const SETTINGS_STORAGE_KEY = "workpulse_workspace_settings_v1";
 const LEGACY_PROJECT_NAMES = new Set([
   "website development",
   "mobile app design",
   "database management",
 ]);
+
+function checkIsAdmin(user) {
+  const role = String(user?.role || "").trim().toLowerCase();
+  const email = String(user?.email || "").trim().toLowerCase();
+  return role === "admin" || email === ADMIN_EMAIL;
+}
 
 function getWorkspacePrefs() {
   try {
@@ -65,6 +73,9 @@ function matchesStatusFilter(taskStatus, filterValue) {
 }
 
 const Tasks = () => {
+  const auth = useAuth();
+  const isAdmin = checkIsAdmin(auth?.user);
+
   const {
     projects,
     tasks,
@@ -201,11 +212,21 @@ const Tasks = () => {
   };
 
   const requestDeleteTask = (task) => {
+    if (!isAdmin) {
+      showToast("Only Admin can delete tasks.", "error");
+      return;
+    }
     if (!task || deletingId !== null) return;
     setPendingDeleteTask(task);
   };
 
   const handleConfirmDeleteTask = async () => {
+    if (!isAdmin) {
+      showToast("Only Admin can delete tasks.", "error");
+      setPendingDeleteTask(null);
+      return;
+    }
+
     const target = pendingDeleteTask;
     if (!target || deletingId !== null) return;
 
@@ -309,7 +330,9 @@ const Tasks = () => {
     const names = (Array.isArray(teamMembers) ? teamMembers : [])
       .map((m) => m?.name)
       .filter(Boolean);
-    return names.length > 0 ? names : ["Motiur Rahman", "Estiak Ahmed", "Nafis Chowdhury"];
+    return names.length > 0
+      ? names
+      : ["Motiur Rahman", "Estiak Ahmed", "Nafis Chowdhury"];
   }, [teamMembers]);
 
   return (
@@ -568,11 +591,10 @@ const Tasks = () => {
                 gridColumn: "1 / -1",
                 display: "flex",
                 justifyContent: "flex-end",
-                gap: "10px",
               }}
             >
               <button type="submit" className="btn-primary" disabled={submitting}>
-                {submitting ? "Saving..." : "Save Task"}
+                {submitting ? "Saving..." : "Create Task"}
               </button>
             </div>
           </form>
@@ -581,7 +603,7 @@ const Tasks = () => {
 
       <div className="dashboard-card">
         <TaskFilterBar
-          searchQuery={searchTerm}
+          searchTerm={searchTerm}
           onSearchChange={setSearchTerm}
           statusFilter={statusFilter}
           onStatusChange={setStatusFilter}
@@ -599,27 +621,29 @@ const Tasks = () => {
           {loading && safeTasks.length === 0 ? (
             <p className="dashboard-subtitle">Loading tasks...</p>
           ) : filteredTasks.length === 0 ? (
-            <p className="dashboard-subtitle">
-              No tasks match the current filters.
-            </p>
+            <p className="dashboard-subtitle">No matching tasks found.</p>
           ) : (
             filteredTasks.map((task, idx) => {
-              const pStyle =
-                PRIORITY_STYLES[task.priority] || PRIORITY_STYLES.Medium;
-              const displayProject = resolveTaskProjectName(task.project);
+              const title = task.title || "Untitled Task";
+              const projectLabel = resolveTaskProjectName(task.project);
+              const assigneeLabel = task.assignee || "Unassigned";
+              const priorityLabel = ["High", "Medium", "Low"].includes(task.priority)
+                ? task.priority
+                : "Medium";
+              const pStyle = PRIORITY_STYLES[priorityLabel] || PRIORITY_STYLES.Medium;
+              const statusLabel = task.status || "Todo";
+
               return (
                 <div
                   key={task.id ?? idx}
                   className="project-item"
-                  style={
-                    prefs.compactCards ? { padding: "10px 14px" } : undefined
-                  }
+                  style={prefs.compactCards ? { padding: "10px 14px" } : undefined}
                 >
                   <div className="project-info">
-                    <h4>{task.title}</h4>
+                    <h4>{title}</h4>
                     <p>
-                      Project: <strong>{displayProject}</strong> • Assignee:{" "}
-                      <strong>{task.assignee || "Unassigned"}</strong>
+                      Project: <strong>{projectLabel}</strong> • Assignee:{" "}
+                      <strong>{assigneeLabel}</strong>
                       {task.dueDate ? ` • Due ${task.dueDate}` : ""}
                     </p>
                   </div>
@@ -634,47 +658,41 @@ const Tasks = () => {
                   >
                     <span
                       style={{
-                        padding: "3px 9px",
+                        padding: "4px 10px",
                         borderRadius: "999px",
-                        fontSize: "11px",
+                        fontSize: "12px",
                         fontWeight: 600,
                         backgroundColor: pStyle.bg,
                         color: pStyle.color,
                         border: `1px solid ${pStyle.border}`,
                       }}
                     >
-                      {task.priority || "Medium"}
+                      {priorityLabel}
                     </span>
 
-                    <span
-                      className={`status-badge ${getStatusBadgeClass(task.status)}`}
-                      style={{
-                        background:
-                          task.status === "Todo" ? "#f1f5f9" : undefined,
-                        color: task.status === "Todo" ? "#475569" : undefined,
-                      }}
-                    >
-                      {task.status}
+                    <span className={`status-badge ${getStatusBadgeClass(statusLabel)}`}>
+                      {statusLabel}
                     </span>
 
                     <button
                       type="button"
                       className="btn-secondary"
-                      disabled={deletingId === task.id}
                       onClick={() => handleCycleStatus(task)}
                     >
                       Next Status
                     </button>
 
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      disabled={deletingId === task.id}
-                      onClick={() => requestDeleteTask(task)}
-                      style={{ color: "#dc2626", borderColor: "#fecaca" }}
-                    >
-                      {deletingId === task.id ? "Deleting..." : "Delete"}
-                    </button>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        disabled={deletingId === task.id}
+                        onClick={() => requestDeleteTask(task)}
+                        style={{ color: "#dc2626", borderColor: "#fecaca" }}
+                      >
+                        {deletingId === task.id ? "Deleting..." : "Delete"}
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -683,19 +701,23 @@ const Tasks = () => {
         </div>
       </div>
 
-      <ConfirmDialog
-        isOpen={Boolean(pendingDeleteTask)}
-        title="Delete Task"
-        message={`Delete task "${pendingDeleteTask?.title || "this task"}"? This action cannot be undone.`}
-        confirmLabel="Delete"
-        cancelLabel="Cancel"
-        danger={true}
-        loading={deletingId !== null}
-        onConfirm={handleConfirmDeleteTask}
-        onCancel={() => {
-          if (deletingId === null) setPendingDeleteTask(null);
-        }}
-      />
+      {isAdmin && (
+        <ConfirmDialog
+          isOpen={Boolean(pendingDeleteTask)}
+          title="Delete Task"
+          message={`Delete "${
+            pendingDeleteTask?.title || "this task"
+          }"? This action cannot be undone.`}
+          confirmLabel="Delete"
+          cancelLabel="Cancel"
+          danger={true}
+          loading={deletingId !== null}
+          onConfirm={handleConfirmDeleteTask}
+          onCancel={() => {
+            if (deletingId === null) setPendingDeleteTask(null);
+          }}
+        />
+      )}
     </div>
   );
 };
