@@ -4,6 +4,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
+import projectRoutes from './routes/projectRoutes.js';
+import taskRoutes from './routes/taskRoutes.js';
+import { jsonError } from './management.js';
+
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -395,6 +399,14 @@ export function createApp(clientUrl) {
   app.get('/health', (req, res) => {
     res.status(200).json({ status: 'ok' });
   });
+  app.locals.projects = new Map();
+  app.locals.tasks = new Map();
+
+  app.use('/api/projects', projectRoutes);
+
+  app.use('/api/tasks', taskRoutes);
+
+  app.use(['/api/projects', '/api/tasks'], jsonError);
 
   // 1. Send 6-digit email verification code
   app.post('/api/auth/send-otp', async (req, res) => {
