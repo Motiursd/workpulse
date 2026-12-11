@@ -101,6 +101,7 @@ function DashboardLayout({ onCreateProject, projectsData, tasksData }) {
     tasks: contextTasks,
     activityLogs = [],
     changeTaskStatus,
+    deleteTask,
     loading = false,
     error = "",
     refreshAll,
@@ -279,6 +280,25 @@ function DashboardLayout({ onCreateProject, projectsData, tasksData }) {
     } catch (err) {
       if (typeof toast?.showToast === "function") {
         toast.showToast(err?.message || "Failed to update status", "error");
+      }
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const handleDeleteTask = async (taskId, taskTitle) => {
+    if (!adminView || typeof deleteTask !== "function") return;
+    setUpdatingId(taskId);
+    try {
+      await deleteTask(taskId);
+      if (typeof toast?.showToast === "function") {
+        toast.showToast(`Deleted task "${taskTitle}"`, "info");
+      } else if (typeof toast?.info === "function") {
+        toast.info(`Deleted task "${taskTitle}"`);
+      }
+    } catch (err) {
+      if (typeof toast?.showToast === "function") {
+        toast.showToast(err?.message || "Failed to delete task", "error");
       }
     } finally {
       setUpdatingId(null);
@@ -519,6 +539,29 @@ function DashboardLayout({ onCreateProject, projectsData, tasksData }) {
                         <option value="Completed">Completed</option>
                       </select>
                     )}
+
+                    {isTaskItem &&
+                      adminView &&
+                      typeof deleteTask === "function" && (
+                        <button
+                          type="button"
+                          disabled={updatingId === item.id}
+                          onClick={() => handleDeleteTask(item.id, item.title)}
+                          aria-label={`Delete task ${item.title}`}
+                          style={{
+                            padding: "4px 8px",
+                            borderRadius: "6px",
+                            border: "1px solid #fecaca",
+                            backgroundColor: "#fef2f2",
+                            color: "#b91c1c",
+                            fontSize: "12px",
+                            fontWeight: 600,
+                            cursor: "pointer",
+                          }}
+                        >
+                          Delete
+                        </button>
+                      )}
                   </div>
                 </div>
               );

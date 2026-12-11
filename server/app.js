@@ -67,6 +67,32 @@ function verifyPassword(password, storedHash) {
   return crypto.timingSafeEqual(keyBuffer, derivedBuffer);
 }
 
+function resolveServerRole(email, requestedRole = 'member') {
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  if (
+    ADMIN_EMAILS.includes(normalizedEmail) ||
+    String(requestedRole || '').trim().toLowerCase() === 'admin'
+  ) {
+    return 'admin';
+  }
+  return String(requestedRole || 'member').trim() || 'member';
+}
+
+function isAdminRequest(req) {
+  const requesterEmail = String(
+    req.headers['x-user-email'] || req.body?.userEmail || req.query?.userEmail || ''
+  )
+    .trim()
+    .toLowerCase();
+  const requesterRole = String(
+    req.headers['x-user-role'] || req.body?.role || req.query?.role || ''
+  )
+    .trim()
+    .toLowerCase();
+
+  return ADMIN_EMAILS.includes(requesterEmail) || requesterRole === 'admin';
+}
+
 function saveDbToDisk() {
   try {
     const snapshot = {
@@ -118,17 +144,6 @@ function loadDbFromDisk() {
     projectsStore = [...DEFAULT_PROJECTS];
     tasksStore = [...DEFAULT_TASKS];
   }
-}
-
-function resolveServerRole(email, requestedRole = 'member') {
-  const normalizedEmail = String(email || '').trim().toLowerCase();
-  if (
-    ADMIN_EMAILS.includes(normalizedEmail) ||
-    String(requestedRole || '').trim().toLowerCase() === 'admin'
-  ) {
-    return 'admin';
-  }
-  return String(requestedRole || 'member').trim() || 'member';
 }
 
 loadDbFromDisk();
@@ -654,15 +669,23 @@ export function createApp(clientUrl) {
     return res.status(200).json(updated);
   });
 
+  // Admin-only task deletion
   app.delete('/api/tasks/:id', (req, res) => {
+    if (!isAdminRequest(req)) {
+      return res.status(403).json({
+        error: 'Only administrators can delete tasks.',
+      });
+    }
+
     const { id } = req.params;
     const idx = tasksStore.findIndex((t) => String(t.id) === String(id));
     if (idx === -1) {
       return res.status(404).json({ error: 'Task not found.' });
     }
+    const removedTask = tasksStore[idx];
     tasksStore.splice(idx, 1);
     saveDbToDisk();
-    broadcastLiveEvent({ entity: 'task', action: 'deleted', id });
+    broadcastLiveEvent({ entity: 'task', action: 'deleted', id, item: removedTask });
     return res.status(200).json({ ok: true, id });
   });
 

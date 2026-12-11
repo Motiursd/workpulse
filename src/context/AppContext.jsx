@@ -13,6 +13,7 @@ import { useToast } from "./ToastContext";
 const AppContext = createContext(null);
 
 const API_BASE = import.meta.env.VITE_API_URL || "";
+const ADMIN_EMAIL = "motiur0883@gmail.com";
 
 function formatActionLabel(entity, action, item) {
   const title = item?.title || item?.name || "an item";
@@ -245,13 +246,34 @@ export function AppProvider({ children }) {
     return updated;
   }, []);
 
-  const deleteTask = useCallback(async (id) => {
-    const res = await fetch(`${API_BASE}/api/tasks/${id}`, {
-      method: "DELETE",
-    });
-    if (!res.ok) throw new Error("Failed to delete task.");
-    setTasks((prev) => prev.filter((t) => t.id !== id));
-  }, []);
+  const deleteTask = useCallback(
+    async (id) => {
+      const role = String(user?.role || "").trim().toLowerCase();
+      const email = String(user?.email || "").trim().toLowerCase();
+      const isAdmin = role === "admin" || email === ADMIN_EMAIL;
+
+      if (!isAdmin) {
+        throw new Error("Only Admin can delete tasks.");
+      }
+
+      const res = await fetch(`${API_BASE}/api/tasks/${id}`, {
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+          "x-user-email": email,
+          "x-user-role": role || "admin",
+        },
+      });
+
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data?.error || "Failed to delete task.");
+      }
+
+      setTasks((prev) => prev.filter((t) => t.id !== id));
+    },
+    [user]
+  );
 
   const value = useMemo(
     () => ({
