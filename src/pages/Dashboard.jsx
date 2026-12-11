@@ -6,58 +6,34 @@ import "../styles/dashboard.css";
 
 const API_BASE = import.meta.env.VITE_API_URL || "";
 
-const fallbackProjects = [
-  {
-    id: 1,
-    name: "Website Development",
-    category: "Web Development",
-    status: "In Progress",
-    progress: 75,
-    deadline: "Dec 15, 2026",
-    lead: "Motiur Rahman",
-  },
-  {
-    id: 2,
-    name: "Mobile App Design",
-    category: "UI/UX Design",
-    status: "In Progress",
-    progress: 45,
-    deadline: "Dec 22, 2026",
-    lead: "Estiak Ahmed",
-  },
-  {
-    id: 3,
-    name: "Database Management",
-    category: "Backend & DB",
-    status: "Completed",
-    progress: 100,
-    deadline: "Dec 01, 2026",
-    lead: "Motiur Rahman",
-  },
-];
+function matchesCurrentUser(item, user) {
+  const email = String(user?.email || "").trim().toLowerCase();
+  const name = String(user?.name || "").trim().toLowerCase();
+  const itemEmail = String(item?.userEmail || item?.email || "")
+    .trim()
+    .toLowerCase();
+  const itemAssignee = String(item?.assignee || item?.lead || "")
+    .trim()
+    .toLowerCase();
 
-const recentActivities = [
-  { id: 1, user: "Motiur Rahman", action: "merged PR #1 into develop", time: "15 mins ago" },
-  { id: 2, user: "Estiak Ahmed", action: "reviewed layout & sidebar updates", time: "1 hour ago" },
-  { id: 3, user: "Motiur Rahman", action: "completed Database Management milestone", time: "Yesterday" },
-];
+  if (email && itemEmail && itemEmail === email) return true;
+  if (name && itemAssignee && itemAssignee === name) return true;
+  return false;
+}
 
 const Dashboard = () => {
   const { user, isAuthenticated, logout } = useAuth();
   const {
     projects: contextProjects,
     tasks: contextTasks,
-    teamMembers,
+    activityLogs,
     onlineUsers,
     onlineCount,
     onlineMembersCount,
     isAdmin,
-    workspaceSettings,
     searchQuery,
     setSearchQuery,
   } = useApp();
-
-  const compactCards = Boolean(workspaceSettings?.compactCards);
 
   const handleLogoutClick = async () => {
     const email = String(user?.email || "").trim().toLowerCase();
@@ -78,26 +54,46 @@ const Dashboard = () => {
     logout?.();
   };
 
-  const activeProjects = useMemo(() => {
-    const base =
-      Array.isArray(contextProjects) && contextProjects.length > 0
-        ? contextProjects
-        : fallbackProjects;
+  const visibleProjects = useMemo(() => {
+    const all = Array.isArray(contextProjects) ? contextProjects : [];
+    const roleScoped = isAdmin
+      ? all
+      : all.filter((p) => matchesCurrentUser(p, user));
+
     const q = String(searchQuery || "").trim().toLowerCase();
-    if (!q) return base;
-    return base.filter((p) =>
+    if (!q) return roleScoped;
+
+    return roleScoped.filter((p) =>
       String(p?.name || p?.title || "").toLowerCase().includes(q)
     );
-  }, [contextProjects, searchQuery]);
+  }, [contextProjects, isAdmin, user, searchQuery]);
 
-  const { stats } = useMemo(() => {
-    const tasksList = Array.isArray(contextTasks) ? contextTasks : [];
-    const totalProjectsCount =
-      Array.isArray(contextProjects) && contextProjects.length > 0
-        ? contextProjects.length
-        : fallbackProjects.length;
-    const totalTasks = tasksList.length;
-    const completedTasks = tasksList.filter((t) => {
+  const visibleTasks = useMemo(() => {
+    const all = Array.isArray(contextTasks) ? contextTasks : [];
+    const roleScoped = isAdmin
+      ? all
+      : all.filter((t) => matchesCurrentUser(t, user));
+
+    const q = String(searchQuery || "").trim().toLowerCase();
+    if (!q) return roleScoped;
+
+    return roleScoped.filter((t) =>
+      String(t?.title || t?.name || "").toLowerCase().includes(q)
+    );
+  }, [contextTasks, isAdmin, user, searchQuery]);
+
+  const visibleActivities = useMemo(() => {
+    const logs = Array.isArray(activityLogs) ? activityLogs : [];
+    if (isAdmin) return logs.slice(0, 8);
+    return logs
+      .filter((log) => matchesCurrentUser(log, user))
+      .slice(0, 6);
+  }, [activityLogs, isAdmin, user]);
+
+  const stats = useMemo(() => {
+    const totalProjectsCount = visibleProjects.length;
+    const totalTasks = visibleTasks.length;
+    const completedTasks = visibleTasks.filter((t) => {
       const st = String(t?.status || "").toLowerCase();
       return (
         st === "completed" ||
@@ -110,55 +106,77 @@ const Dashboard = () => {
     const completionPct =
       totalTasks > 0 ? ((completedTasks / totalTasks) * 100).toFixed(1) : "0.0";
 
-    const liveMembersValue =
-      typeof onlineMembersCount === "number" ? onlineMembersCount : 0;
-    const liveTotalValue = typeof onlineCount === "number" ? onlineCount : 0;
+    if (isAdmin) {
+      return [
+        {
+          id: "projects",
+          label: "Total Workspace Projects",
+          value: totalProjectsCount,
+          trend: "All team projects",
+          color: "blue",
+        },
+        {
+          id: "tasks",
+          label: "Total Workspace Tasks",
+          value: totalTasks,
+          trend: `${completedTasks} completed`,
+          color: "indigo",
+        },
+        {
+          id: "pending",
+          label: "Pending Tasks",
+          value: pendingTasks,
+          trend: `${completionPct}% completed`,
+          color: "amber",
+        },
+        {
+          id: "online-members",
+          label: "Online Members",
+          value: typeof onlineMembersCount === "number" ? onlineMembersCount : 0,
+          trend: `${typeof onlineCount === "number" ? onlineCount : 0} total online now`,
+          color: "green",
+        },
+      ];
+    }
 
-    const nextStats = [
+    return [
       {
-        id: "projects",
-        label: "Total Projects",
+        id: "my-projects",
+        label: "My Assigned Projects",
         value: totalProjectsCount,
-        trend: "Active workspace",
+        trend: "Personal scope",
         color: "blue",
       },
       {
-        id: "tasks",
-        label: "Total Tasks",
+        id: "my-tasks",
+        label: "My Assigned Tasks",
         value: totalTasks,
-        trend: `${Array.isArray(teamMembers) ? teamMembers.length : 0} team members`,
+        trend: `${pendingTasks} pending`,
         color: "indigo",
       },
       {
-        id: "completed",
-        label: "Completed Tasks",
+        id: "my-completed",
+        label: "My Completed Tasks",
         value: completedTasks,
         trend: `${completionPct}% done`,
         color: "green",
       },
       {
-        id: "pending",
-        label: "Pending Tasks",
-        value: pendingTasks,
-        trend: pendingTasks > 0 ? "Needs attention" : "All caught up",
+        id: "my-status",
+        label: "My Presence Status",
+        value: isAuthenticated ? "Online" : "Offline",
+        trend: user?.email || "Member session",
         color: "amber",
       },
-      {
-        id: "online-members",
-        label: "Online Members",
-        value: liveMembersValue,
-        trend: `${liveTotalValue} total online now`,
-        color: "green",
-      },
     ];
-
-    return { stats: nextStats };
   }, [
-    contextProjects,
-    contextTasks,
-    teamMembers,
+    visibleProjects,
+    visibleTasks,
+    isAdmin,
     onlineMembersCount,
     onlineCount,
+    isAuthenticated,
+    user?.email,
   ]);
 
   const safeOnlineUsers = Array.isArray(onlineUsers) ? onlineUsers : [];
@@ -167,10 +185,12 @@ const Dashboard = () => {
     <div className="dashboard-page dashboard">
       <div className="dashboard-header">
         <div className="dashboard-heading__text">
-          <h1>WorkPulse Dashboard</h1>
+          <h1>{isAdmin ? "Admin Control Dashboard" : "My Member Workspace"}</h1>
           <p className="dashboard-subtitle">
             {isAuthenticated && user
-              ? `Welcome back, ${user.name || user.email} (${user.role || "Member"})`
+              ? isAdmin
+                ? `Signed in as Admin (${user.name || user.email}) — Full team & live presence overview`
+                : `Signed in as Member (${user.name || user.email}) — Showing your assigned work only`
               : "Welcome to WorkPulse — sign in to manage your workspace"}
           </p>
         </div>
@@ -178,7 +198,7 @@ const Dashboard = () => {
         <div className="dashboard-actions">
           <input
             type="text"
-            placeholder="Search projects..."
+            placeholder={isAdmin ? "Search all projects..." : "Search my projects..."}
             value={searchQuery || ""}
             onChange={(e) => setSearchQuery?.(e.target.value)}
             style={{
@@ -215,7 +235,8 @@ const Dashboard = () => {
         ))}
       </div>
 
-      {isAdmin && safeOnlineUsers.length > 0 && (
+      {/* Admin gets full Online Users directory; Member gets personal session note */}
+      {isAdmin ? (
         <div
           className="dashboard-card"
           style={{ marginTop: "16px", padding: "14px 18px" }}
@@ -230,29 +251,47 @@ const Dashboard = () => {
           >
             Currently Logged-in Users ({safeOnlineUsers.length})
           </div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-            {safeOnlineUsers.map((ou) => (
-              <span
-                key={ou.email}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "6px",
-                  padding: "4px 10px",
-                  borderRadius: "999px",
-                  fontSize: "12px",
-                  fontWeight: 500,
-                  backgroundColor: "#f0fdf4",
-                  color: "#15803d",
-                  border: "1px solid #bbf7d0",
-                }}
-              >
-                <span>●</span>
-                <span>{ou.name || ou.email}</span>
-                <span>({ou.role || "member"})</span>
-              </span>
-            ))}
+          {safeOnlineUsers.length === 0 ? (
+            <p style={{ fontSize: "13px", color: "#64748b", margin: 0 }}>
+              No active sessions detected right now.
+            </p>
+          ) : (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+              {safeOnlineUsers.map((ou) => (
+                <span
+                  key={ou.email}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "6px",
+                    padding: "4px 10px",
+                    borderRadius: "999px",
+                    fontSize: "12px",
+                    fontWeight: 500,
+                    backgroundColor: "#f0fdf4",
+                    color: "#15803d",
+                    border: "1px solid #bbf7d0",
+                  }}
+                >
+                  <span>●</span>
+                  <span>{ou.name || ou.email}</span>
+                  <span>({ou.role || "member"})</span>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div
+          className="dashboard-card"
+          style={{ marginTop: "16px", padding: "14px 18px" }}
+        >
+          <div style={{ fontSize: "13px", fontWeight: 600, color: "#0f172a" }}>
+            Member View Mode
           </div>
+          <p style={{ fontSize: "13px", color: "#475569", margin: "4px 0 0" }}>
+            Team-wide online user lists and admin management controls are restricted to Admins. You see only items assigned to your account.
+          </p>
         </div>
       )}
 
@@ -263,20 +302,21 @@ const Dashboard = () => {
       >
         <div className="dashboard-card dashboard-panel">
           <div className="card-header panel-header">
-            <h3>Projects</h3>
+            <h3>{isAdmin ? "All Workspace Projects" : "My Projects"}</h3>
             <Link to="/projects" className="view-all-link">
               View all
             </Link>
           </div>
 
-          {activeProjects.length === 0 ? (
-            <p>No matching projects found.</p>
+          {visibleProjects.length === 0 ? (
+            <p>
+              {isAdmin
+                ? "No matching projects found."
+                : "No projects are assigned to your account yet."}
+            </p>
           ) : (
-            <div
-              className="project-list"
-              style={{ gap: compactCards ? "8px" : "12px" }}
-            >
-              {activeProjects.map((project, idx) => {
+            <div className="project-list">
+              {visibleProjects.map((project, idx) => {
                 const rawPct = Number(project?.progress ?? 0);
                 const pct = Number.isNaN(rawPct)
                   ? 0
@@ -285,20 +325,14 @@ const Dashboard = () => {
                   project?.status === "Completed" || pct === 100;
 
                 return (
-                  <div
-                    key={project?.id ?? idx}
-                    className="project-item"
-                    style={
-                      compactCards ? { padding: "10px 14px" } : undefined
-                    }
-                  >
+                  <div key={project?.id ?? idx} className="project-item">
                     <div className="project-info">
                       <h4>
                         {project?.name || project?.title || "Untitled Project"}
                       </h4>
                       <p>
                         {project?.category || "General"} • Lead:{" "}
-                        <strong>{project?.lead || "Unassigned"}</strong>
+                        <strong>{project?.assignee || project?.lead || "Unassigned"}</strong>
                         {project?.deadline ? ` • Due ${project.deadline}` : ""}
                       </p>
                     </div>
@@ -333,21 +367,27 @@ const Dashboard = () => {
 
         <div className="dashboard-card dashboard-panel">
           <div className="card-header panel-header">
-            <h3>Recent Activity</h3>
+            <h3>{isAdmin ? "Live Team Activity" : "My Recent Activity"}</h3>
           </div>
-          <div className="activity-list">
-            {recentActivities.map((act) => (
-              <div key={act.id} className="activity-item">
-                <span className="activity-dot" aria-hidden="true"></span>
-                <div className="activity-content">
-                  <p>
-                    <strong>{act.user}</strong> {act.action}
-                  </p>
-                  <span>{act.time}</span>
+          {visibleActivities.length === 0 ? (
+            <p>No recent activity recorded for this view.</p>
+          ) : (
+            <div className="activity-list">
+              {visibleActivities.map((act) => (
+                <div key={act.id} className="activity-item">
+                  <span className="activity-dot" aria-hidden="true"></span>
+                  <div className="activity-content">
+                    <p>{act.message}</p>
+                    <span>
+                      {act.timestamp
+                        ? new Date(act.timestamp).toLocaleTimeString()
+                        : "Just now"}
+                    </span>
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>
