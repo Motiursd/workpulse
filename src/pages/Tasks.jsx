@@ -83,10 +83,9 @@ const Tasks = () => {
     loading,
     error,
     refreshAll,
-    clearError,
     addTask,
     changeTaskStatus,
-    removeTask,
+    deleteTask,
   } = useApp();
   const { showToast } = useToast();
 
@@ -148,7 +147,6 @@ const Tasks = () => {
 
   const handleToggleForm = () => {
     setLocalError(null);
-    clearError();
     setShowForm((prev) => {
       const next = !prev;
       if (next) {
@@ -174,7 +172,6 @@ const Tasks = () => {
 
     setSubmitting(true);
     setLocalError(null);
-    clearError();
 
     try {
       await addTask(payload);
@@ -199,7 +196,6 @@ const Tasks = () => {
     const nextStatus = statusOrder[(currentIndex + 1) % statusOrder.length];
 
     setLocalError(null);
-    clearError();
 
     try {
       await changeTaskStatus(task.id, nextStatus);
@@ -231,11 +227,10 @@ const Tasks = () => {
     if (!target || deletingId !== null) return;
 
     setLocalError(null);
-    clearError();
     setDeletingId(target.id);
 
     try {
-      await removeTask(target.id);
+      await deleteTask(target.id);
       setPendingDeleteTask(null);
       showToast("Task deleted.", "info");
     } catch (err) {
