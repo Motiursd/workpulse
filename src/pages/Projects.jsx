@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import "../styles/dashboard.css";
 import { useAuth } from "../context/AuthContext";
 import { useApp } from "../context/AppContext";
@@ -13,6 +13,21 @@ function checkIsAdmin(user) {
   return role === "admin" || email === ADMIN_EMAIL;
 }
 
+function matchesCurrentUser(project, user) {
+  const email = String(user?.email || "").trim().toLowerCase();
+  const name = String(user?.name || "").trim().toLowerCase();
+  const itemEmail = String(project?.userEmail || project?.email || "")
+    .trim()
+    .toLowerCase();
+  const itemLead = String(project?.lead || project?.assignee || "")
+    .trim()
+    .toLowerCase();
+
+  if (email && itemEmail && itemEmail === email) return true;
+  if (name && itemLead && itemLead === name) return true;
+  return false;
+}
+
 const emptyForm = {
   name: "",
   category: "Web Development",
@@ -24,17 +39,17 @@ const emptyForm = {
 
 const Projects = () => {
   const auth = useAuth();
-  const isAdmin = checkIsAdmin(auth?.user);
+  const currentUser = auth?.user;
+  const isAdmin = checkIsAdmin(currentUser);
 
   const {
     projects,
     loading,
     error,
     refreshAll,
-    clearError,
     addProject,
-    editProject,
-    removeProject,
+    updateProject,
+    deleteProject,
   } = useApp();
   const { showToast } = useToast();
 
@@ -53,23 +68,26 @@ const Projects = () => {
 
   const handleOpenCreate = () => {
     setLocalError(null);
-    clearError();
     setEditingId(null);
-    setFormData(emptyForm);
+    setFormData({
+      ...emptyForm,
+      lead: currentUser?.name || emptyForm.lead,
+    });
     setShowForm(true);
   };
 
   const handleOpenEdit = (project) => {
     setLocalError(null);
-    clearError();
     setEditingId(project.id);
     setFormData({
       name: project.name || project.title || "",
       category: project.category || "Web Development",
       status: project.status || "In Progress",
-      progress: Number.isNaN(Number(project.progress)) ? 0 : Number(project.progress),
+      progress: Number.isNaN(Number(project.progress))
+        ? 0
+        : Number(project.progress),
       deadline: project.deadline || project.dueDate || "2026-12-25",
-      lead: project.lead || "Motiur Rahman",
+      lead: project.lead || project.assignee || "Motiur Rahman",
     });
     setShowForm(true);
   };
@@ -94,10 +112,9 @@ const Projects = () => {
     if (!target || deletingId !== null) return;
 
     setLocalError(null);
-    clearError();
     setDeletingId(target.id);
     try {
-      await removeProject(target.id);
+      await deleteProject(target.id);
       if (editingId === target.id) {
         setShowForm(false);
         setEditingId(null);
@@ -134,11 +151,10 @@ const Projects = () => {
 
     setSubmitting(true);
     setLocalError(null);
-    clearError();
 
     try {
       if (editingId !== null) {
-        await editProject(editingId, payload);
+        await updateProject(editingId, payload);
         showToast("Project updated.", "info");
       } else {
         await addProject(payload);
@@ -158,14 +174,19 @@ const Projects = () => {
   };
 
   const safeProjects = Array.isArray(projects) ? projects : [];
-  const filteredProjects = safeProjects.filter((project) => {
+  const roleScopedProjects = useMemo(() => {
+    if (isAdmin) return safeProjects;
+    return safeProjects.filter((project) => matchesCurrentUser(project, currentUser));
+  }, [safeProjects, isAdmin, currentUser]);
+
+  const filteredProjects = roleScopedProjects.filter((project) => {
     if (!project) return false;
     const q = searchTerm.trim().toLowerCase();
     const matchesSearch =
       !q ||
-      (project.name || "").toLowerCase().includes(q) ||
+      (project.name || project.title || "").toLowerCase().includes(q) ||
       (project.category || "").toLowerCase().includes(q) ||
-      (project.lead || "").toLowerCase().includes(q);
+      (project.lead || project.assignee || "").toLowerCase().includes(q);
 
     const matchesStatus =
       statusFilter === "All" || project.status === statusFilter;
@@ -177,15 +198,23 @@ const Projects = () => {
     <div className="dashboard-container">
       <div className="dashboard-header">
         <div>
-          <h1>Projects</h1>
+          <h1>{isAdmin ? "Projects" : "My Projects"}</h1>
           <p className="dashboard-subtitle">
-            Create, update, filter, and track team projects across milestones.
+            {isAdmin
+              ? "Create, update, filter, and track team projects across milestones."
+              : "View and update projects assigned to your account."}
           </p>
         </div>
         <div className="dashboard-actions">
-          <button type="button" className="btn-primary" onClick={handleOpenCreate}>
-            + New Project
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={handleOpenCreate}
+            >
+              + New Project
+            </button>
+          )}
         </div>
       </div>
 
@@ -361,15 +390,19 @@ const Projects = () => {
         </div>
 
         <div className="project-list">
-          {loading && safeProjects.length === 0 ? (
+          {loading && roleScopedProjects.length === 0 ? (
             <p className="dashboard-subtitle">Loading projects...</p>
           ) : filteredProjects.length === 0 ? (
-            <p className="dashboard-subtitle">No matching projects found.</p>
+            <p className="dashboard-subtitle">
+              {isAdmin
+                ? "No matching projects found."
+                : "No projects are assigned to your account yet."}
+            </p>
           ) : (
             filteredProjects.map((project, idx) => {
               const displayName = project.name || project.title || "Untitled Project";
               const displayCategory = project.category || "General";
-              const displayLead = project.lead || "Unassigned";
+              const displayLead = project.lead || project.assignee || "Unassigned";
               const displayDeadline = project.deadline || project.dueDate || "";
               const rawPct = Number(project.progress ?? 0);
               const displayProgress = Number.isNaN(rawPct)
