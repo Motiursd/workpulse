@@ -1,12 +1,13 @@
-const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api';
+const API_BASE_URL = (
+  import.meta.env?.VITE_API_BASE_URL || 'http://localhost:5000/api'
+).replace(/\/+$/, '');
 
 const STORAGE_USERS_KEY = 'workpulse_users';
 const STORAGE_SESSION_KEY = 'workpulse_session';
 const TOKEN_KEY = 'workpulse_token';
 const REFRESH_TOKEN_KEY = 'workpulse_refresh_token';
 
-const getAuthToken = () => {
+export const getAuthToken = () => {
   try {
     return localStorage.getItem(TOKEN_KEY);
   } catch {
@@ -26,7 +27,7 @@ export const setAuthToken = (token) => {
   }
 };
 
-const getRefreshToken = () => {
+export const getRefreshToken = () => {
   try {
     return localStorage.getItem(REFRESH_TOKEN_KEY);
   } catch {
@@ -48,7 +49,8 @@ export const setRefreshToken = (token) => {
 
 function getStoredUsers() {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_USERS_KEY)) || [];
+    const parsed = JSON.parse(localStorage.getItem(STORAGE_USERS_KEY));
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
   }
@@ -86,8 +88,10 @@ async function refreshAccessToken() {
     });
 
     if (!response.ok) return null;
+
     const data = await response.json().catch(() => null);
     const nextToken = data?.accessToken || data?.token || null;
+
     if (nextToken) {
       setAuthToken(nextToken);
     }
@@ -97,42 +101,64 @@ async function refreshAccessToken() {
   }
 }
 
-async function request(
+export async function request(
   endpoint,
   { method = 'GET', body = null, headers = {}, _retried = false } = {}
 ) {
+  const normalizedEndpoint = endpoint.startsWith('/')
+    ? endpoint
+    : `/${endpoint}`;
+  const normalizedMethod = String(method || 'GET').toUpperCase();
   const token = getAuthToken();
 
-  const config = {
-    method,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...headers,
-    },
+  const requestHeaders = {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...headers,
   };
 
-  if (body !== null && method !== 'GET') {
-    config.body = JSON.stringify(body);
+  const config = {
+    method: normalizedMethod,
+    headers: requestHeaders,
+  };
+
+  if (body !== null && normalizedMethod !== 'GET' && normalizedMethod !== 'HEAD') {
+    config.body = typeof body === 'string' ? body : JSON.stringify(body);
   }
 
   try {
-    const response = await fetch(`${API_BASE_URL}${endpoint}`, config);
+    const response = await fetch(`${API_BASE_URL}${normalizedEndpoint}`, config);
 
-    if (response.status === 401 && !_retried && endpoint !== '/auth/refresh') {
+    if (
+      response.status === 401 &&
+      !_retried &&
+      normalizedEndpoint !== '/auth/refresh'
+    ) {
       const nextToken = await refreshAccessToken();
       if (nextToken) {
-        return request(endpoint, { method, body, headers, _retried: true });
+        return request(normalizedEndpoint, {
+          method: normalizedMethod,
+          body,
+          headers,
+          _retried: true,
+        });
       }
     }
 
-    const data = await response.json().catch(() => null);
+    const contentType = response.headers.get('content-type') || '';
+    const data =
+      response.status !== 204 && contentType.includes('application/json')
+        ? await response.json().catch(() => null)
+        : null;
 
     if (!response.ok) {
       return {
         success: false,
         status: response.status,
-        message: data?.error || data?.message || `Request failed with status ${response.status}`,
+        message:
+          data?.error ||
+          data?.message ||
+          `Request failed with status ${response.status}`,
         data: null,
       };
     }
@@ -147,9 +173,10 @@ async function request(
     return {
       success: false,
       status: 0,
-      message: 'Backend server unreachable. Using local/mock state if available.',
+      message:
+        'Backend server unreachable. Using local/mock state if available.',
       data: null,
-      error: error.message,
+      error: error?.message || 'Network error',
     };
   }
 }
@@ -190,7 +217,10 @@ export const authAPI = {
       };
 
       try {
-        localStorage.setItem(STORAGE_USERS_KEY, JSON.stringify([...users, newUser]));
+        localStorage.setItem(
+          STORAGE_USERS_KEY,
+          JSON.stringify([...users, newUser])
+        );
       } catch {
         // Ignore storage errors
       }
