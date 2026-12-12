@@ -1,11 +1,6 @@
-<<<<<<< HEAD
-const BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api';
-=======
-const BASE_URL = (import.meta.env?.VITE_API_BASE_URL || 'http://localhost:5000/api')
-  .replace(/\/+$/, '');
-const TOKEN_KEY = 'workpulse_token';
->>>>>>> 0a967758ad2528a0d055d75b6fc01be502aa1579
+const BASE_URL = (
+  import.meta.env?.VITE_API_BASE_URL || 'http://localhost:5000/api'
+).replace(/\/+$/, '');
 
 const TOKEN_KEY = 'workpulse_auth_token';
 const LEGACY_TOKEN_KEY = 'workpulse_token';
@@ -20,6 +15,16 @@ const AUTH_NO_REFRESH_PATHS = new Set([
   '/auth/verify-otp',
 ]);
 
+export class ApiConnectionError extends Error {
+  constructor(message, options) {
+    super(message);
+    this.name = 'ApiConnectionError';
+    if (options?.cause) {
+      this.cause = options.cause;
+    }
+  }
+}
+
 function readFromAnyStorage(key) {
   try {
     return (
@@ -30,7 +35,6 @@ function readFromAnyStorage(key) {
   }
 }
 
-<<<<<<< HEAD
 export function getAuthToken() {
   return readFromAnyStorage(TOKEN_KEY) || readFromAnyStorage(LEGACY_TOKEN_KEY);
 }
@@ -40,7 +44,10 @@ export function setAuthToken(token) {
     if (token) {
       localStorage.setItem(TOKEN_KEY, token);
       localStorage.setItem(LEGACY_TOKEN_KEY, token);
-      if (sessionStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(LEGACY_TOKEN_KEY)) {
+      if (
+        sessionStorage.getItem(TOKEN_KEY) ||
+        sessionStorage.getItem(LEGACY_TOKEN_KEY)
+      ) {
         sessionStorage.setItem(TOKEN_KEY, token);
         sessionStorage.setItem(LEGACY_TOKEN_KEY, token);
       }
@@ -111,9 +118,6 @@ async function refreshAccessTokenOnce() {
 
   return activeRefreshPromise;
 }
-=======
-export class ApiConnectionError extends Error {}
->>>>>>> 0a967758ad2528a0d055d75b6fc01be502aa1579
 
 export async function apiRequest(endpoint, options = {}) {
   const normalizedEndpoint = endpoint.startsWith('/')
@@ -123,106 +127,87 @@ export async function apiRequest(endpoint, options = {}) {
   const isRetried = Boolean(options._retried);
 
   const token = getAuthToken();
-<<<<<<< HEAD
-  const headers = {
-    'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...(options.headers || {}),
-  };
+  const headers = new Headers(options.headers);
+  if (!headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (token && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
 
   const { _retried, ...fetchOptions } = options;
-=======
-  const headers = new Headers(options.headers);
-  if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-  if (token && !headers.has('Authorization')) headers.set('Authorization', 'Bearer ' + token);
->>>>>>> 0a967758ad2528a0d055d75b6fc01be502aa1579
 
-  const url = BASE_URL + '/' + endpoint.replace(/^\/+/, '');
   let response;
   try {
-<<<<<<< HEAD
-    const response = await fetch(url, {
+    response = await fetch(url, {
       ...fetchOptions,
       headers,
     });
-
-    if (
-      response.status === 401 &&
-      !isRetried &&
-      !AUTH_NO_REFRESH_PATHS.has(normalizedEndpoint)
-    ) {
-      const nextToken = await refreshAccessTokenOnce();
-      if (nextToken) {
-        return apiRequest(normalizedEndpoint, {
-          ...fetchOptions,
-          _retried: true,
-        });
-      }
-      setAuthToken(null);
-    } else if (response.status === 401 && normalizedEndpoint !== '/auth/logout') {
-      setAuthToken(null);
-    }
-
-    const contentType = response.headers.get('content-type') || '';
-    const payload = contentType.includes('application/json')
-      ? await response.json()
-      : await response.text();
-
-    if (!response.ok) {
-      const message =
-        (typeof payload === 'object' && (payload?.message || payload?.error)) ||
-        `Request failed with status ${response.status}`;
-      throw new Error(message);
-    }
-
-    if (
-      payload &&
-      typeof payload === 'object' &&
-      'success' in payload &&
-      'data' in payload
-    ) {
-      return payload.data;
-    }
-
-    return payload;
-=======
-    response = await fetch(url, { ...options, headers });
->>>>>>> 0a967758ad2528a0d055d75b6fc01be502aa1579
   } catch (error) {
     if (error?.name === 'AbortError') throw error;
-    throw new ApiConnectionError('Unable to reach the WorkPulse API.', { cause: error });
+    throw new ApiConnectionError('Unable to reach the WorkPulse API.', {
+      cause: error,
+    });
+  }
+
+  if (
+    response.status === 401 &&
+    !isRetried &&
+    !AUTH_NO_REFRESH_PATHS.has(normalizedEndpoint)
+  ) {
+    const nextToken = await refreshAccessTokenOnce();
+    if (nextToken) {
+      return apiRequest(normalizedEndpoint, {
+        ...fetchOptions,
+        _retried: true,
+      });
+    }
+    setAuthToken(null);
+  } else if (response.status === 401 && normalizedEndpoint !== '/auth/logout') {
+    setAuthToken(null);
   }
 
   const contentType = response.headers.get('content-type') || '';
   let payload = null;
   if (response.status !== 204) {
-    payload = contentType.includes('application/json') ? await response.json() : await response.text();
+    payload = contentType.includes('application/json')
+      ? await response.json()
+      : await response.text();
   }
 
   if (!response.ok) {
-    if (response.status === 401) setAuthToken(null);
-    const message = payload?.message || payload?.error || 'Request failed with status ' + response.status;
+    const message =
+      (typeof payload === 'object' && (payload?.message || payload?.error)) ||
+      `Request failed with status ${response.status}`;
     const seconds = Number(response.headers.get('Retry-After'));
     if (response.status === 429 && Number.isInteger(seconds) && seconds > 0) {
-      throw new Error(message + ' Try again in ' + seconds + ' seconds.');
+      throw new Error(`${message} Try again in ${seconds} seconds.`);
     }
     throw new Error(message);
   }
 
-  if (payload && typeof payload === 'object' && 'success' in payload && 'data' in payload) {
+  if (
+    payload &&
+    typeof payload === 'object' &&
+    'success' in payload &&
+    'data' in payload
+  ) {
     return payload.data;
   }
+
   return payload;
 }
 
-function post(endpoint, data) {
-  return apiRequest(endpoint, { method: 'POST', body: JSON.stringify(data) });
+export function post(endpoint, data) {
+  return apiRequest(endpoint, {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
 }
 
 export function mockDelay(ms = 200) {
-  return new Promise(resolve => setTimeout(resolve, ms));
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
-<<<<<<< HEAD
 
 const apiClient = {
   getAuthToken,
@@ -230,9 +215,10 @@ const apiClient = {
   getRefreshToken,
   setRefreshToken,
   apiRequest,
+  post,
   mockDelay,
+  ApiConnectionError,
 };
-=======
->>>>>>> 0a967758ad2528a0d055d75b6fc01be502aa1579
 
-export default { apiRequest, post, getAuthToken, setAuthToken, mockDelay };
+export { apiClient };
+export default apiClient;
