@@ -1,4 +1,5 @@
-import { createApp } from './app.js';
+ import 'dotenv/config';
+ import { createApp } from './app.js';
 import { port, clientUrl } from './config.js';
 
 const app = createApp(clientUrl);

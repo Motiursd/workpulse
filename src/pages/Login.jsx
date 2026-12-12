@@ -2,12 +2,13 @@ import React, { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
+import { authService } from "../services/authService";
 import GoogleAuthButton from "../components/GoogleAuthButton";
 import "../styles/dashboard.css";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
-function validateLoginForm({ email, password }) {
+function validateCredentials({ email, password }) {
   const fieldErrors = {};
   const trimmedEmail = email.trim();
 
@@ -34,7 +35,6 @@ const Login = () => {
   const toast = useToast();
 
   const {
-    login,
     loginWithGoogle,
     isAuthenticated,
     authLoading = false,
@@ -50,6 +50,10 @@ const Login = () => {
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  const [otpRequested, setOtpRequested] = useState(false);
+  const [otpCode, setOtpCode] = useState("");
+  const [otpHint, setOtpHint] = useState("");
 
   const isBusy = Boolean(submitting || authLoading);
   const displayError = formError || authError;
@@ -84,7 +88,7 @@ const Login = () => {
     if (field === "email") {
       setEmail(value);
       if (touched.email || errors.email) {
-        const nextErrors = validateLoginForm({ email: value, password });
+        const nextErrors = validateCredentials({ email: value, password });
         setErrors((prev) => ({ ...prev, email: nextErrors.email || "" }));
       }
     }
@@ -92,7 +96,7 @@ const Login = () => {
     if (field === "password") {
       setPassword(value);
       if (touched.password || errors.password) {
-        const nextErrors = validateLoginForm({ email, password: value });
+        const nextErrors = validateCredentials({ email, password: value });
         setErrors((prev) => ({ ...prev, password: nextErrors.password || "" }));
       }
     }
@@ -100,49 +104,80 @@ const Login = () => {
 
   const handleFieldBlur = (field) => {
     setTouched((prev) => ({ ...prev, [field]: true }));
-    const nextErrors = validateLoginForm({ email, password });
+    const nextErrors = validateCredentials({ email, password });
     setErrors((prev) => ({ ...prev, [field]: nextErrors[field] || "" }));
   };
 
-  const handleSubmit = async (e) => {
+  const handleRequestSignInCode = async (e) => {
     e.preventDefault();
     if (isBusy) return;
 
     setTouched({ email: true, password: true });
     resetExternalErrors();
 
-    const validationErrors = validateLoginForm({ email, password });
+    const validationErrors = validateCredentials({ email, password });
     setErrors(validationErrors);
-
     if (Object.keys(validationErrors).length > 0) {
       return;
     }
 
     setSubmitting(true);
-
     try {
       const normalizedEmail = email.trim().toLowerCase();
-      const result = await Promise.resolve(
-        login({
-          email: normalizedEmail,
-          password,
-          rememberMe,
-        })
+      const res = await authService.requestSignInCode({
+        email: normalizedEmail,
+        password,
+      });
+
+      setOtpRequested(true);
+      setOtpCode("");
+      setOtpHint(
+        res?.message ||
+          `6-digit verification code sent to ${normalizedEmail}. Check your inbox or spam folder.`
       );
+    } catch (err) {
+      setFormError(
+        err?.message ||
+          "Could not reach server. Make sure the backend server is running."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleVerifyCodeAndLogin = async (e) => {
+    e.preventDefault();
+    if (isBusy) return;
+    resetExternalErrors();
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const cleanCode = otpCode.replace(/\D/g, "").slice(0, 6);
+
+    if (!/^\d{6}$/.test(cleanCode)) {
+      setFormError("Please paste or enter the 6-digit code from your email.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const result = await authService.verifySignInCode({
+        email: normalizedEmail,
+        password,
+        code: cleanCode,
+        rememberMe,
+      });
 
       if (result && result.ok === false) {
-        setFormError(result.error || "Invalid email or password.");
+        setFormError(result.error || "Invalid 6-digit code.");
         setSubmitting(false);
         return;
       }
 
       const userName = result?.user?.name || normalizedEmail.split("@")[0];
       notifySuccess(`Welcome back, ${userName}!`);
-      navigate(redirectTo, { replace: true });
+      window.location.replace(redirectTo);
     } catch (err) {
-      setFormError(
-        err?.message || "Unable to sign in right now. Please try again."
-      );
+      setFormError(err?.message || "Code verification failed.");
       setSubmitting(false);
     }
   };
@@ -159,6 +194,7 @@ const Login = () => {
         setSubmitting(false);
         return;
       }
+
       const userName = result?.user?.name || result?.user?.email || "there";
       notifySuccess(`Signed in with Google as ${userName}!`);
       navigate(redirectTo, { replace: true });
@@ -254,7 +290,7 @@ const Login = () => {
 
         <form
           noValidate
-          onSubmit={handleSubmit}
+          onSubmit={otpRequested ? handleVerifyCodeAndLogin : handleRequestSignInCode}
           style={{ display: "flex", flexDirection: "column", gap: "14px" }}
         >
           <div
@@ -278,6 +314,7 @@ const Login = () => {
               autoComplete="email"
               placeholder="motiur@workpulse.dev"
               value={email}
+              disabled={otpRequested}
               aria-invalid={Boolean(errors.email)}
               aria-describedby={errors.email ? "login-email-error" : undefined}
               onChange={(e) => handleFieldChange("email", e.target.value)}
@@ -341,6 +378,7 @@ const Login = () => {
               autoComplete="current-password"
               placeholder="At least 6 characters"
               value={password}
+              disabled={otpRequested}
               aria-invalid={Boolean(errors.password)}
               aria-describedby={
                 errors.password ? "login-password-error" : undefined
@@ -359,6 +397,75 @@ const Login = () => {
               </span>
             )}
           </div>
+
+          {otpRequested && (
+            <div
+              style={{
+                padding: "12px",
+                borderRadius: "10px",
+                border: "1px solid #bfdbfe",
+                backgroundColor: "#eff6ff",
+                display: "flex",
+                flexDirection: "column",
+                gap: "8px",
+              }}
+            >
+              <div
+                style={{
+                  fontSize: "12px",
+                  fontWeight: 600,
+                  color: "#1d4ed8",
+                }}
+              >
+                {otpHint}
+              </div>
+              <label
+                htmlFor="login-otp-code"
+                style={{ fontSize: "13px", fontWeight: 600, color: "#0f172a" }}
+              >
+                6-Digit Verification Code
+              </label>
+              <input
+                id="login-otp-code"
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="Paste 6-digit code from email"
+                value={otpCode}
+                onChange={(e) => {
+                  resetExternalErrors();
+                  setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6));
+                }}
+                style={{
+                  ...getInputStyle(false),
+                  letterSpacing: "0.2em",
+                  fontWeight: 600,
+                }}
+              />
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => {
+                  setOtpRequested(false);
+                  setOtpCode("");
+                  setOtpHint("");
+                  resetExternalErrors();
+                }}
+                style={{
+                  alignSelf: "flex-start",
+                  background: "none",
+                  border: "none",
+                  padding: 0,
+                  fontSize: "12px",
+                  fontWeight: 600,
+                  color: "#2563eb",
+                  cursor: "pointer",
+                }}
+              >
+                Change email or password
+              </button>
+            </div>
+          )}
 
           <label
             style={{
@@ -379,38 +486,32 @@ const Login = () => {
             <span>Keep me signed in on this device</span>
           </label>
 
+          {/* Box 1: Sign In */}
           <button
             type="submit"
             className="btn-primary"
             disabled={isBusy}
             style={{ width: "100%", padding: "11px 14px", marginTop: "4px" }}
           >
-            {isBusy ? "Signing in..." : "Sign In"}
+            {isBusy
+              ? otpRequested
+                ? "Verifying Code..."
+                : "Sending 6-Digit Code..."
+              : otpRequested
+              ? "Verify Code & Sign In"
+              : "Sign In"}
           </button>
+
+          {/* Box 2: Sign in with Google */}
+          <div style={{ width: "100%" }}>
+            <GoogleAuthButton
+              text="signin_with"
+              disabled={isBusy}
+              onCredential={handleGoogleCredential}
+              onError={(msg) => setFormError(msg)}
+            />
+          </div>
         </form>
-
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "12px",
-            margin: "18px 0 14px",
-            color: "#94a3b8",
-            fontSize: "12px",
-            fontWeight: 600,
-          }}
-        >
-          <span style={{ flex: 1, height: "1px", backgroundColor: "#e2e8f0" }} />
-          <span>OR</span>
-          <span style={{ flex: 1, height: "1px", backgroundColor: "#e2e8f0" }} />
-        </div>
-
-        <GoogleAuthButton
-          text="signin_with"
-          disabled={isBusy}
-          onCredential={handleGoogleCredential}
-          onError={(msg) => setFormError(msg)}
-        />
 
         <footer
           style={{

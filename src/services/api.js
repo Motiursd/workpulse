@@ -4,6 +4,7 @@ const API_BASE_URL =
 const STORAGE_USERS_KEY = 'workpulse_users';
 const STORAGE_SESSION_KEY = 'workpulse_session';
 const TOKEN_KEY = 'workpulse_token';
+const REFRESH_TOKEN_KEY = 'workpulse_refresh_token';
 
 const getAuthToken = () => {
   try {
@@ -19,6 +20,26 @@ export const setAuthToken = (token) => {
       localStorage.setItem(TOKEN_KEY, token);
     } else {
       localStorage.removeItem(TOKEN_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+};
+
+const getRefreshToken = () => {
+  try {
+    return localStorage.getItem(REFRESH_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+};
+
+export const setRefreshToken = (token) => {
+  try {
+    if (token) {
+      localStorage.setItem(REFRESH_TOKEN_KEY, token);
+    } else {
+      localStorage.removeItem(REFRESH_TOKEN_KEY);
     }
   } catch {
     // Ignore storage errors
@@ -53,7 +74,33 @@ function saveStoredSession(sessionUser) {
   }
 }
 
-async function request(endpoint, { method = 'GET', body = null, headers = {} } = {}) {
+async function refreshAccessToken() {
+  const refreshToken = getRefreshToken();
+  if (!refreshToken) return null;
+
+  try {
+    const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshToken }),
+    });
+
+    if (!response.ok) return null;
+    const data = await response.json().catch(() => null);
+    const nextToken = data?.accessToken || data?.token || null;
+    if (nextToken) {
+      setAuthToken(nextToken);
+    }
+    return nextToken;
+  } catch {
+    return null;
+  }
+}
+
+async function request(
+  endpoint,
+  { method = 'GET', body = null, headers = {}, _retried = false } = {}
+) {
   const token = getAuthToken();
 
   const config = {
@@ -71,13 +118,21 @@ async function request(endpoint, { method = 'GET', body = null, headers = {} } =
 
   try {
     const response = await fetch(`${API_BASE_URL}${endpoint}`, config);
+
+    if (response.status === 401 && !_retried && endpoint !== '/auth/refresh') {
+      const nextToken = await refreshAccessToken();
+      if (nextToken) {
+        return request(endpoint, { method, body, headers, _retried: true });
+      }
+    }
+
     const data = await response.json().catch(() => null);
 
     if (!response.ok) {
       return {
         success: false,
         status: response.status,
-        message: data?.message || `Request failed with status ${response.status}`,
+        message: data?.error || data?.message || `Request failed with status ${response.status}`,
         data: null,
       };
     }
@@ -108,7 +163,9 @@ export const authAPI = {
 
     if (res.success) {
       const user = res.data?.user ?? res.data ?? null;
-      if (res.data?.token) setAuthToken(res.data.token);
+      const accessToken = res.data?.accessToken || res.data?.token;
+      if (accessToken) setAuthToken(accessToken);
+      if (res.data?.refreshToken) setRefreshToken(res.data.refreshToken);
       if (user) saveStoredSession(user);
       return { success: true, user, data: res.data };
     }
@@ -160,7 +217,9 @@ export const authAPI = {
 
     if (res.success) {
       const user = res.data?.user ?? res.data ?? null;
-      if (res.data?.token) setAuthToken(res.data.token);
+      const accessToken = res.data?.accessToken || res.data?.token;
+      if (accessToken) setAuthToken(accessToken);
+      if (res.data?.refreshToken) setRefreshToken(res.data.refreshToken);
       if (user) saveStoredSession(user);
       return { success: true, user, data: res.data };
     }
@@ -191,9 +250,19 @@ export const authAPI = {
   },
 
   async logout() {
+    const currentUser = getStoredSession();
+    const refreshToken = getRefreshToken();
+    const res = await request('/auth/logout', {
+      method: 'POST',
+      body: {
+        email: currentUser?.email || '',
+        refreshToken: refreshToken || '',
+      },
+    });
     saveStoredSession(null);
     setAuthToken(null);
-    return request('/auth/logout', { method: 'POST' });
+    setRefreshToken(null);
+    return res;
   },
 
   getCurrentUser() {
@@ -208,4 +277,4 @@ export const projectsAPI = {
     const query = new URLSearchParams(params).toString();
     return request(`/projects${query ? `?${query}` : ''}`);
   },
-  
+};

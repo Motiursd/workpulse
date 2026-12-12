@@ -1,0 +1,31 @@
+{
+  "users": [],
+  "projects": [
+    {
+      "id": "proj-default-1",
+      "name": "WorkPulse Core Platform",
+      "title": "WorkPulse Core Platform",
+      "category": "Web & Real-Time",
+      "progress": 65,
+      "status": "In Progress",
+      "userId": "",
+      "userEmail": "motiur0883@gmail.com",
+      "assignee": "Motiur Rahman",
+      "updatedAt": "2026-12-12T15:49:31.269Z"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "task-default-1",
+      "title": "Setup Admin & Live Activity Stream",
+      "projectName": "WorkPulse Core Platform",
+      "status": "In Progress",
+      "completed": false,
+      "userId": "",
+      "userEmail": "motiur0883@gmail.com",
+      "assignee": "Motiur Rahman",
+      "updatedAt": "2026-12-12T15:49:31.270Z"
+    }
+  ],
+  "savedAt": "2026-12-12T15:49:31.270Z"
+}

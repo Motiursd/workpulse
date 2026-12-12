@@ -1,105 +1,105 @@
-import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import crypto from 'crypto';
 import express from 'express';
 import cors from 'cors';
-import projectRoutes from './routes/projectRoutes.js';
-import taskRoutes from './routes/taskRoutes.js';
-import { jsonError } from './management.js';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
+import { OAuth2Client } from 'google-auth-library';
+import { query } from './db.js';
+import { ensureWorkpulseSchema } from './workpulse-db.js';
 
+const app = express();
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const distDir = path.resolve(__dirname, '..', 'dist');
-const dbFilePath = path.resolve(__dirname, 'workpulse-db.json');
+const JWT_SECRET = process.env.JWT_SECRET || 'dev_workpulse_jwt_secret_change_in_prod';
+const JWT_REFRESH_SECRET =
+  process.env.JWT_REFRESH_SECRET || 'dev_workpulse_refresh_secret_change_in_prod';
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
+const ADMIN_EMAILS = String(process.env.ADMIN_EMAILS || 'motiur0883@gmail.com')
+  .split(',')
+  .map((e) => e.trim().toLowerCase())
+  .filter(Boolean);
+
+const googleClient = new OAuth2Client(GOOGLE_CLIENT_ID || undefined);
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-const OTP_TTL_MS = 5 * 60 * 1000; // 5 minutes
-const VERIFIED_WINDOW_MS = 15 * 60 * 1000; // 15 minutes after OTP verify
-const ONLINE_TTL_MS = 90 * 1000; // 90 seconds without heartbeat -> offline
-const CLEANUP_INTERVAL_MS = 30 * 1000; // check every 30 seconds
+const OTP_TTL_MS = 5 * 60 * 1000;
+const otpStore = new Map();
 
-const ADMIN_EMAILS = ['motiur0883@gmail.com'];
-
-const DEFAULT_PROJECTS = [
-  {
-    id: 'proj-default-1',
-    name: 'WorkPulse Core Platform',
-    title: 'WorkPulse Core Platform',
-    category: 'Web & Real-Time',
-    progress: 65,
-    status: 'In Progress',
-    userId: '',
-    userEmail: 'motiur0883@gmail.com',
-    assignee: 'Motiur Rahman',
-    updatedAt: new Date().toISOString(),
-  },
-];
-
-const DEFAULT_TASKS = [
-  {
-    id: 'task-default-1',
-    title: 'Setup Admin & Live Activity Stream',
-    projectName: 'WorkPulse Core Platform',
-    status: 'In Progress',
-    completed: false,
-    userId: '',
-    userEmail: 'motiur0883@gmail.com',
-    assignee: 'Motiur Rahman',
-    updatedAt: new Date().toISOString(),
-  },
-];
-
-const otpStore = new Map(); // email -> { code, expiresAt, verified, verifiedAt }
-const usersByEmail = new Map(); // email -> userRecord
-const onlineUsers = new Map(); // normalizedEmail -> { email, name, role, provider, lastSeen }
-let projectsStore = [];
-let tasksStore = [];
-const liveSubscribers = new Set();
-
-function normalizeEmail(email) {
-  return String(email || '').trim().toLowerCase();
+function resolveRole(email, requestedRole = 'member') {
+  const normalized = String(email || '').trim().toLowerCase();
+  if (
+    ADMIN_EMAILS.includes(normalized) ||
+    String(requestedRole || '').trim().toLowerCase() === 'admin'
+  ) {
+    return 'admin';
+  }
+  return String(requestedRole || 'member').trim() || 'member';
 }
 
-function hashPassword(password) {
-  const salt = crypto.randomBytes(16).toString('hex');
+function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
   const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
   return `${salt}:${derived}`;
 }
 
 function verifyPassword(password, storedHash) {
   if (!storedHash || !String(storedHash).includes(':')) return false;
-  const [salt, key] = String(storedHash).split(':');
-  if (!salt || !key) return false;
-  const keyBuffer = Buffer.from(key, 'hex');
-  const derivedBuffer = crypto.scryptSync(String(password), salt, 64);
-  if (keyBuffer.length !== derivedBuffer.length) return false;
-  return crypto.timingSafeEqual(keyBuffer, derivedBuffer);
+  const [salt, originalHex] = String(storedHash).split(':');
+  const derivedBuf = crypto.scryptSync(String(password), salt, 64);
+  const originalBuf = Buffer.from(originalHex, 'hex');
+  if (derivedBuf.length !== originalBuf.length) return false;
+  return crypto.timingSafeEqual(derivedBuf, originalBuf);
 }
 
-function resolveServerRole(email, requestedRole = 'member') {
-  const normalizedEmail = normalizeEmail(email);
-  if (
-    ADMIN_EMAILS.includes(normalizedEmail) ||
-    String(requestedRole || '').trim().toLowerCase() === 'admin'
-  ) {
-    return 'admin';
-  }
-  return String(requestedRole || 'member').trim().toLowerCase() || 'member';
+function base64UrlEncode(input) {
+  return Buffer.from(input)
+    .toString('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
 }
 
-function isAdminRequest(req) {
-  const requesterEmail = normalizeEmail(
-    req.headers['x-user-email'] || req.body?.userEmail || req.query?.userEmail || ''
+function signToken(payload, secret, expiresInSeconds) {
+  const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const now = Math.floor(Date.now() / 1000);
+  const body = base64UrlEncode(
+    JSON.stringify({
+      ...payload,
+      iat: now,
+      exp: now + expiresInSeconds,
+    })
   );
-  const requesterRole = String(
-    req.headers['x-user-role'] || req.body?.role || req.query?.role || ''
-  )
-    .trim()
-    .toLowerCase();
+  const signature = crypto
+    .createHmac('sha256', secret)
+    .update(`${header}.${body}`)
+    .digest('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+  return `${header}.${body}.${signature}`;
+}
 
-  return ADMIN_EMAILS.includes(requesterEmail) || requesterRole === 'admin';
+function verifyToken(token, secret) {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [header, body, signature] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', secret)
+    .update(`${header}.${body}`)
+    .digest('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+  if (signature !== expectedSig) return null;
+
+  try {
+    const decoded = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    if (!decoded.exp || Math.floor(Date.now() / 1000) >= decoded.exp) {
+      return null;
+    }
+    return decoded;
+  } catch {
+    return null;
+  }
 }
 
 function formatNameFromEmail(email) {
@@ -112,203 +112,24 @@ function formatNameFromEmail(email) {
   );
 }
 
-function upsertOnlineUser(user) {
-  const email = normalizeEmail(user?.email);
-  if (!email) return null;
-
-  const prev = onlineUsers.get(email);
-  const role = resolveServerRole(email, user?.role ?? prev?.role ?? 'member');
-  const name =
-    String(user?.name ?? prev?.name ?? '').trim() || formatNameFromEmail(email);
-  const provider = String(user?.provider ?? prev?.provider ?? 'email').trim();
-
-  const record = {
-    email,
-    name,
-    role,
-    provider,
-    lastSeen: Date.now(),
-  };
-
-  onlineUsers.set(email, record);
-  return record;
+function generateSixDigitOtp() {
+  return String(Math.floor(100000 + Math.random() * 900000));
 }
 
-function removeOnlineUser(email) {
-  const normalized = normalizeEmail(email);
-  if (!normalized) return false;
-  return onlineUsers.delete(normalized);
-}
-
-function pruneStaleOnlineUsers(now = Date.now()) {
-  let removedAny = false;
-  for (const [email, entry] of onlineUsers.entries()) {
-    if (!entry || now - Number(entry.lastSeen || 0) > ONLINE_TTL_MS) {
-      onlineUsers.delete(email);
-      removedAny = true;
-    }
-  }
-  return removedAny;
-}
-
-function getOnlineSnapshot() {
-  pruneStaleOnlineUsers();
-  const list = Array.from(onlineUsers.values()).map((u) => ({
-    email: u.email,
-    name: u.name,
-    role: u.role,
-    provider: u.provider,
-    lastSeen: u.lastSeen,
-  }));
-
-  const membersOnline = list.filter((u) => u.role !== 'admin').length;
-  const adminsOnline = list.filter((u) => u.role === 'admin').length;
-
-  return {
-    onlineUsers: list,
-    totalOnline: list.length,
-    membersOnline,
-    adminsOnline,
-  };
-}
-
-function saveDbToDisk() {
-  try {
-    const snapshot = {
-      users: Array.from(usersByEmail.values()),
-      projects: projectsStore,
-      tasks: tasksStore,
-      savedAt: new Date().toISOString(),
-    };
-    fs.writeFileSync(dbFilePath, JSON.stringify(snapshot, null, 2), 'utf8');
-  } catch (err) {
-    console.error('[WorkPulse DB] Failed to save database:', err?.message || err);
-  }
-}
-
-function loadDbFromDisk() {
-  try {
-    if (!fs.existsSync(dbFilePath)) {
-      projectsStore = [...DEFAULT_PROJECTS];
-      tasksStore = [...DEFAULT_TASKS];
-      saveDbToDisk();
-      return;
-    }
-
-    const raw = fs.readFileSync(dbFilePath, 'utf8');
-    const parsed = JSON.parse(raw);
-
-    usersByEmail.clear();
-    if (Array.isArray(parsed?.users)) {
-      for (const u of parsed.users) {
-        const email = normalizeEmail(u?.email);
-        if (email) {
-          usersByEmail.set(email, {
-            ...u,
-            email,
-            role: resolveServerRole(email, u.role || 'member'),
-          });
-        }
-      }
-    }
-
-    projectsStore = Array.isArray(parsed?.projects)
-      ? parsed.projects
-      : [...DEFAULT_PROJECTS];
-    tasksStore = Array.isArray(parsed?.tasks)
-      ? parsed.tasks
-      : [...DEFAULT_TASKS];
-  } catch (err) {
-    console.error('[WorkPulse DB] Failed to load database:', err?.message || err);
-    projectsStore = [...DEFAULT_PROJECTS];
-    tasksStore = [...DEFAULT_TASKS];
-  }
-}
-
-loadDbFromDisk();
-
-function sendToSubscriber(res, eventName, data) {
-  res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
-}
-
-function broadcastLiveEvent(payload = {}) {
-  const data = {
-    ...payload,
-    timestamp: Date.now(),
-  };
-
-  for (const res of liveSubscribers) {
-    try {
-      sendToSubscriber(res, 'live-update', data);
-    } catch {
-      liveSubscribers.delete(res);
-    }
-  }
-}
-
-function broadcastOnlineUsers() {
-  const snapshot = getOnlineSnapshot();
-  const payload = {
-    ...snapshot,
-    timestamp: Date.now(),
-  };
-
-  for (const res of liveSubscribers) {
-    try {
-      sendToSubscriber(res, 'online-users', payload);
-    } catch {
-      liveSubscribers.delete(res);
-    }
-  }
-}
-
-setInterval(() => {
-  if (pruneStaleOnlineUsers()) {
-    broadcastOnlineUsers();
-  }
-}, CLEANUP_INTERVAL_MS).unref?.();
-
-function generateSixDigitCode() {
-  return String(crypto.randomInt(100000, 999999));
-}
-
-function issueSessionToken(email) {
-  const payload = Buffer.from(
-    JSON.stringify({
-      email,
-      iat: Date.now(),
-      nonce: crypto.randomBytes(8).toString('hex'),
-    })
-  ).toString('base64url');
-  return `wp_${payload}`;
-}
-
-function toPublicUser(record) {
-  const normalizedEmail = normalizeEmail(record.email);
-  return {
-    id: record.id,
-    name: record.name,
-    email: normalizedEmail,
-    role: resolveServerRole(normalizedEmail, record.role || 'member'),
-    avatar: record.avatar || '',
-    provider: record.provider || 'email',
-    emailVerified: Boolean(record.emailVerified),
-  };
-}
-
-async function trySendEmailViaSmtp({ to, code }) {
-  const host = String(process.env.SMTP_HOST || '').trim();
-  const user = String(process.env.SMTP_USER || '').trim();
-  const pass = String(process.env.SMTP_PASS || '').trim();
+async function trySendEmailViaSmtp({ to, code, purpose }) {
+  const host = process.env.SMTP_HOST;
   const port = Number(process.env.SMTP_PORT || 587);
+  const user = process.env.SMTP_USER;
+  const pass = process.env.SMTP_PASS;
+  const from = process.env.SMTP_FROM || user;
 
-  if (!host || !user || !pass) {
-    return { sent: false, reason: 'SMTP_NOT_CONFIGURED' };
+  if (!host || !user || !pass || !from) {
+    return { sent: false };
   }
 
   try {
-    const nodemailerModule = await import('nodemailer');
-    const nodemailer = nodemailerModule.default || nodemailerModule;
+    const nodemailerMod = await import('nodemailer');
+    const nodemailer = nodemailerMod.default || nodemailerMod;
     const transporter = nodemailer.createTransport({
       host,
       port,
@@ -317,576 +138,557 @@ async function trySendEmailViaSmtp({ to, code }) {
     });
 
     await transporter.sendMail({
-      from: process.env.SMTP_FROM || `"WorkPulse" <${user}>`,
+      from,
       to,
-      subject: 'WorkPulse Email Verification Code',
-      text: `Your 6-digit WorkPulse verification code is ${code}. It expires in 5 minutes.`,
-      html: `<p>Your 6-digit <strong>WorkPulse</strong> verification code is:</p><h2 style="letter-spacing:4px;">${code}</h2><p>This code expires in 5 minutes.</p>`,
+      subject:
+        purpose === 'signin'
+          ? 'Your WorkPulse Sign-In Verification Code'
+          : 'Your WorkPulse Email Verification Code',
+      text: `Your 6-digit verification code is ${code}. It expires in 5 minutes.`,
+      html: `<p>Your 6-digit verification code is <strong>${code}</strong>. It expires in 5 minutes.</p>`,
     });
 
     return { sent: true };
   } catch (err) {
-    return { sent: false, reason: err?.message || 'SMTP_SEND_FAILED' };
+    console.warn('[WorkPulse SMTP] Failed to send email:', err?.message || err);
+    return { sent: false };
   }
 }
 
-async function verifyGoogleCredential(credential) {
-  const token = String(credential || '').trim();
-  if (!token) {
-    throw new Error('Google credential is required.');
-  }
-
-  const expectedClientId = String(
-    process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || ''
-  ).trim();
-
-  const endpoint = `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(
-    token
-  )}`;
-  const response = await fetch(endpoint);
-
-  if (!response.ok) {
-    throw new Error('Invalid or expired Google token.');
-  }
-
-  const info = await response.json();
-
-  if (expectedClientId && info.aud !== expectedClientId) {
-    throw new Error('Google token audience does not match WorkPulse Client ID.');
-  }
-
-  const email = normalizeEmail(info.email);
-  if (!email || info.email_verified === 'false' || info.email_verified === false) {
-    throw new Error('Google account email is not verified.');
-  }
-
-  return {
-    sub: info.sub,
-    email,
-    name: String(info.name || '').trim() || formatNameFromEmail(email),
-    picture: String(info.picture || '').trim(),
-    emailVerified: true,
+async function issueAuthSession(userRow) {
+  const role = resolveRole(userRow.email, userRow.role);
+  const safeUser = {
+    id: userRow.id,
+    name: userRow.name || formatNameFromEmail(userRow.email),
+    email: String(userRow.email).toLowerCase(),
+    role,
+    avatar: userRow.avatar || '',
+    provider: userRow.provider || 'email',
+    emailVerified: Boolean(userRow.email_verified ?? userRow.emailVerified ?? true),
   };
+
+  const accessToken = signToken(
+    { sub: safeUser.id, email: safeUser.email, role: safeUser.role },
+    JWT_SECRET,
+    60 * 60 * 24
+  );
+  const refreshToken = signToken(
+    { sub: safeUser.id, email: safeUser.email, type: 'refresh' },
+    JWT_REFRESH_SECRET,
+    60 * 60 * 24 * 7
+  );
+
+  await query(
+    `UPDATE users SET refresh_token = $1, last_login_at = NOW(), updated_at = NOW() WHERE id = $2`,
+    [refreshToken, safeUser.id]
+  );
+
+  return { user: safeUser, accessToken, refreshToken };
 }
 
-export function createApp(clientUrl) {
-  const app = express();
-
-  const allowedOrigins = Array.isArray(clientUrl)
-    ? clientUrl.filter(Boolean)
-    : [clientUrl].filter(Boolean);
-
-  app.use(
-    cors({
-      origin: allowedOrigins.length > 0 ? allowedOrigins : true,
-      credentials: true,
-    })
+async function findUserByEmail(email) {
+  const normalized = String(email || '').trim().toLowerCase();
+  const res = await query(
+    `SELECT id, name, email, password_hash, role, avatar, provider, email_verified
+     FROM users
+     WHERE LOWER(email) = $1
+     LIMIT 1`,
+    [normalized]
   );
-  app.use(express.json());
-  app.use(express.text({ type: ['text/plain', 'application/json'] }));
+  return res.rows[0] || null;
+}
 
-  app.use((req, res, next) => {
-    if (typeof req.body === 'string' && req.body.trim()) {
-      try {
-        req.body = JSON.parse(req.body);
-      } catch {
-        // keep string body if not valid JSON
-      }
+async function attachUser(req, _res, next) {
+  try {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token) {
+      req.user = null;
+      return next();
     }
-    next();
-  });
 
-  app.get('/health', (req, res) => {
-    res.status(200).json({ status: 'ok' });
-  });
-  app.locals.projects = new Map();
-  app.locals.tasks = new Map();
+    const decoded = verifyToken(token, JWT_SECRET);
+    if (!decoded?.sub) {
+      req.user = null;
+      return next();
+    }
 
-  app.use('/api/projects', projectRoutes);
+    const res = await query(
+      `SELECT id, name, email, role, avatar, provider, email_verified
+       FROM users
+       WHERE id = $1
+       LIMIT 1`,
+      [decoded.sub]
+    );
 
-  app.use('/api/tasks', taskRoutes);
+    if (!res.rows[0]) {
+      req.user = null;
+      return next();
+    }
 
-  app.use(['/api/projects', '/api/tasks'], jsonError);
+    const u = res.rows[0];
+    req.user = {
+      id: u.id,
+      name: u.name,
+      email: u.email,
+      role: resolveRole(u.email, u.role),
+      avatar: u.avatar || '',
+      provider: u.provider || 'email',
+      emailVerified: Boolean(u.email_verified),
+    };
+    return next();
+  } catch {
+    req.user = null;
+    return next();
+  }
+}
 
-  // 1. Send 6-digit email verification code
-  app.post('/api/auth/send-otp', async (req, res) => {
-    const email = normalizeEmail(req.body?.email);
+app.set('trust proxy', 1);
+
+app.use(
+  helmet({
+    crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
+  })
+);
+
+const allowedOrigins = String(
+  process.env.CORS_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173'
+)
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(null, true);
+    },
+    credentials: true,
+  })
+);
+
+app.use(express.json({ limit: '1mb' }));
+
+app.use(
+  '/api',
+  rateLimit({
+    windowMs: 60 * 1000,
+    max: 120,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Too many requests. Please slow down and try again.' },
+  })
+);
+
+app.get('/health', async (_req, res) => {
+  try {
+    await query('SELECT 1');
+    return res.json({ status: 'ok', database: 'connected' });
+  } catch (err) {
+    return res.status(500).json({ status: 'error', error: err?.message || 'DB error' });
+  }
+});
+
+app.get('/api/health', async (_req, res) => {
+  try {
+    await query('SELECT 1');
+    return res.json({ status: 'ok', database: 'connected' });
+  } catch (err) {
+    return res.status(500).json({ status: 'error', error: err?.message || 'DB error' });
+  }
+});
+
+app.post('/api/auth/send-otp', async (req, res) => {
+  try {
+    await ensureWorkpulseSchema();
+
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+    const purpose = req.body?.purpose === 'signin' ? 'signin' : 'register';
+
     if (!email || !EMAIL_REGEX.test(email)) {
       return res.status(400).json({ error: 'Please enter a valid email address.' });
     }
 
-    const code = generateSixDigitCode();
+    const existingUser = await findUserByEmail(email);
+
+    if (purpose === 'signin') {
+      if (!existingUser) {
+        return res.status(404).json({
+          error:
+            'This email is not registered yet. Please create an account first or sign in with Google.',
+        });
+      }
+
+      if (existingUser.provider === 'google' && !existingUser.password_hash) {
+        return res.status(400).json({
+          error:
+            'This account uses Google Sign-In. Please click "Sign in with Google".',
+        });
+      }
+
+      if (password) {
+        if (password.length < 6) {
+          return res
+            .status(400)
+            .json({ error: 'Password must be at least 6 characters long.' });
+        }
+        if (!verifyPassword(password, existingUser.password_hash)) {
+          return res
+            .status(401)
+            .json({ error: 'Invalid email or password. Please try again.' });
+        }
+      }
+    } else if (purpose === 'register' && existingUser) {
+      return res.status(409).json({
+        error: 'An account with this email already exists. Please sign in.',
+      });
+    }
+
+    const code = generateSixDigitOtp();
     const expiresAt = Date.now() + OTP_TTL_MS;
+
+    const smtpResult = await trySendEmailViaSmtp({ to: email, code, purpose });
+    if (!smtpResult.sent) {
+      return res.status(503).json({
+        error:
+          'Email service is not configured yet. Please set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, and SMTP_FROM in .env.',
+      });
+    }
 
     otpStore.set(email, {
       code,
+      purpose,
       expiresAt,
       verified: false,
-      verifiedAt: null,
     });
 
-    const smtpResult = await trySendEmailViaSmtp({ to: email, code });
-    const isProd = process.env.NODE_ENV === 'production';
-
-    if (!smtpResult.sent && !isProd) {
-      console.log(`[WorkPulse OTP] ${email} -> ${code} (${smtpResult.reason})`);
-    }
-
-    return res.status(200).json({
+    return res.json({
       ok: true,
       email,
       expiresInSeconds: 300,
-      emailSent: smtpResult.sent,
-      ...(smtpResult.sent || isProd ? {} : { previewCode: code }),
-      message: smtpResult.sent
-        ? `6-digit verification code sent to ${email}.`
-        : `6-digit code generated for ${email}.`,
+      emailSent: true,
+      message: `6-digit verification code sent to ${email}. Check your inbox or spam folder.`,
     });
-  });
+  } catch (err) {
+    console.error('[POST /api/auth/send-otp]', err);
+    return res
+      .status(500)
+      .json({ error: 'Failed to send verification code. Please try again.' });
+  }
+});
 
-  // 2. Verify 6-digit email code
-  app.post('/api/auth/verify-otp', (req, res) => {
-    const email = normalizeEmail(req.body?.email);
+app.post('/api/auth/verify-otp', async (req, res) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
     const code = String(req.body?.code || '').trim();
 
     if (!email || !EMAIL_REGEX.test(email)) {
       return res.status(400).json({ error: 'Please enter a valid email address.' });
     }
+
     if (!/^\d{6}$/.test(code)) {
-      return res.status(400).json({ error: 'Please enter a valid 6-digit code.' });
+      return res
+        .status(400)
+        .json({ error: 'Please enter the 6-digit verification code.' });
     }
 
     const record = otpStore.get(email);
-    if (!record) {
-      return res.status(400).json({ error: 'No verification code found. Please request a new code.' });
+    if (!record || !record.code) {
+      return res.status(400).json({
+        error: 'No verification code found. Please request a new code.',
+      });
     }
+
     if (Date.now() > record.expiresAt) {
       otpStore.delete(email);
-      return res.status(400).json({ error: 'Verification code expired. Please request a new code.' });
+      return res.status(400).json({
+        error: 'Verification code expired. Please request a new code.',
+      });
     }
+
     if (record.code !== code) {
-      return res.status(400).json({ error: 'Invalid 6-digit verification code.' });
+      return res.status(400).json({
+        error: 'Invalid 6-digit verification code. Please check and try again.',
+      });
     }
 
-    record.verified = true;
-    record.verifiedAt = Date.now();
-    otpStore.set(email, record);
+    otpStore.set(email, {
+      ...record,
+      verified: true,
+      verifiedAt: Date.now(),
+    });
 
-    return res.status(200).json({
+    return res.json({
       ok: true,
       email,
       emailVerified: true,
       message: 'Email ownership verified successfully.',
     });
-  });
+  } catch (err) {
+    console.error('[POST /api/auth/verify-otp]', err);
+    return res
+      .status(500)
+      .json({ error: 'Failed to verify code. Please try again.' });
+  }
+});
 
-  // 3. Register with verified email + hashed password (>= 6 chars)
-  app.post('/api/auth/register', (req, res) => {
-    const name = String(req.body?.name || req.body?.fullName || '').trim();
-    const email = normalizeEmail(req.body?.email);
+app.post('/api/auth/register', async (req, res) => {
+  try {
+    await ensureWorkpulseSchema();
+
+    const name = String(req.body?.name || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
     const password = String(req.body?.password || '');
-    const role = resolveServerRole(email, req.body?.role || 'member');
+    const role = resolveRole(email, req.body?.role || 'member');
 
-    if (!name || name.length < 2) {
-      return res.status(400).json({ error: 'Full name must be at least 2 characters.' });
+    if (!name || !email || !password) {
+      return res
+        .status(400)
+        .json({ error: 'Name, email, and password are required.' });
     }
-    if (!email || !EMAIL_REGEX.test(email)) {
+
+    if (!EMAIL_REGEX.test(email)) {
       return res.status(400).json({ error: 'Please enter a valid email address.' });
     }
-    if (!password || password.length < 6) {
-      return res.status(400).json({ error: 'Password must be at least 6 characters long.' });
+
+    if (password.length < 6) {
+      return res
+        .status(400)
+        .json({ error: 'Password must be at least 6 characters long.' });
     }
-    if (usersByEmail.has(email)) {
-      return res.status(409).json({ error: 'An account with this email already exists.' });
+
+    const existing = await findUserByEmail(email);
+    if (existing) {
+      return res.status(409).json({
+        error: 'An account with this email already exists. Please sign in.',
+      });
     }
 
     const otpRecord = otpStore.get(email);
-    const hasVerifiedOtp =
-      Boolean(otpRecord?.verified) &&
-      Date.now() <= (otpRecord?.verifiedAt || 0) + VERIFIED_WINDOW_MS;
+    const otpVerified = Boolean(
+      otpRecord?.verified && Date.now() <= (otpRecord?.expiresAt || 0) + 15 * 60 * 1000
+    );
 
-    if (!hasVerifiedOtp) {
+    if (!otpVerified && !req.body?.emailVerified) {
       return res.status(400).json({
-        error: 'Please verify your email address with the 6-digit code before registering.',
+        error:
+          'Please verify your email address with the 6-digit code before creating your account.',
       });
     }
 
-    const newUser = {
-      id: `user-${crypto.randomUUID()}`,
-      name,
-      email,
-      passwordHash: hashPassword(password),
-      role,
-      avatar: '',
-      provider: 'email',
-      emailVerified: true,
-      createdAt: new Date().toISOString(),
-    };
+    const passwordHash = hashPassword(password);
+    const id = `user-${crypto.randomUUID()}`;
 
-    usersByEmail.set(email, newUser);
+    const insertRes = await query(
+      `INSERT INTO users (id, name, email, password_hash, role, provider, email_verified)
+       VALUES ($1, $2, $3, $4, $5, 'email', TRUE)
+       RETURNING id, name, email, role, avatar, provider, email_verified`,
+      [id, name, email, passwordHash, role]
+    );
+
     otpStore.delete(email);
-    saveDbToDisk();
+    const session = await issueAuthSession(insertRes.rows[0]);
+    return res.status(201).json({ ok: true, ...session });
+  } catch (err) {
+    console.error('[POST /api/auth/register]', err);
+    return res
+      .status(500)
+      .json({ error: 'Registration failed. Please try again.' });
+  }
+});
 
-    const publicUser = toPublicUser(newUser);
-    upsertOnlineUser(publicUser);
-    broadcastOnlineUsers();
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    await ensureWorkpulseSchema();
 
-    const token = issueSessionToken(email);
-    return res.status(201).json({
-      ok: true,
-      user: publicUser,
-      token,
-    });
-  });
-
-  // 4. Login with registered email + password check
-  app.post('/api/auth/login', (req, res) => {
-    const email = normalizeEmail(req.body?.email);
+    const email = String(req.body?.email || '').trim().toLowerCase();
     const password = String(req.body?.password || '');
 
     if (!email || !EMAIL_REGEX.test(email)) {
       return res.status(400).json({ error: 'Please enter a valid email address.' });
     }
+
     if (!password || password.length < 6) {
-      return res.status(400).json({ error: 'Password must be at least 6 characters long.' });
+      return res
+        .status(400)
+        .json({ error: 'Password must be at least 6 characters long.' });
     }
 
-    const existingUser = usersByEmail.get(email);
-    if (!existingUser) {
+    const userRow = await findUserByEmail(email);
+    if (!userRow) {
       return res.status(404).json({
         error:
-          'This email is not registered yet. Please register with email verification or sign in with Google.',
+          'This email is not registered yet. Please create an account first or sign in with Google.',
       });
     }
 
-    if (existingUser.passwordHash) {
-      const valid = verifyPassword(password, existingUser.passwordHash);
-      if (!valid) {
-        return res.status(401).json({ error: 'Incorrect password. Please try again.' });
-      }
-    } else if (existingUser.provider === 'google') {
+    if (userRow.provider === 'google' && !userRow.password_hash) {
       return res.status(400).json({
-        error: 'This account uses Google Sign-In. Please continue with Google.',
+        error:
+          'This account uses Google Sign-In. Please click "Sign in with Google".',
       });
     }
 
-    const updatedUser = {
-      ...existingUser,
-      role: resolveServerRole(email, existingUser.role || 'member'),
-    };
-    usersByEmail.set(email, updatedUser);
-    saveDbToDisk();
+    if (!verifyPassword(password, userRow.password_hash)) {
+      return res
+        .status(401)
+        .json({ error: 'Invalid email or password. Please try again.' });
+    }
 
-    const publicUser = toPublicUser(updatedUser);
-    upsertOnlineUser(publicUser);
-    broadcastOnlineUsers();
+    const session = await issueAuthSession(userRow);
+    return res.json({ ok: true, ...session });
+  } catch (err) {
+    console.error('[POST /api/auth/login]', err);
+    return res.status(500).json({ error: 'Login failed. Please try again.' });
+  }
+});
 
-    const token = issueSessionToken(email);
-    return res.status(200).json({
-      ok: true,
-      user: publicUser,
-      token,
-    });
-  });
+app.post('/api/auth/google', async (req, res) => {
+  try {
+    await ensureWorkpulseSchema();
 
-  // 5. Google Sign-In / Sign-Up
-  app.post('/api/auth/google', async (req, res) => {
-    try {
-      const credential = req.body?.credential;
-      const requestedRole = String(req.body?.role || 'member').trim();
+    const credential = String(req.body?.credential || '').trim();
+    const requestedRole = String(req.body?.role || 'member').trim();
 
-      const googleProfile = await verifyGoogleCredential(credential);
-      const existingUser = usersByEmail.get(googleProfile.email);
-      const resolvedRole = resolveServerRole(
-        googleProfile.email,
-        existingUser?.role || requestedRole || 'member'
+    if (!credential) {
+      return res
+        .status(400)
+        .json({ error: 'Google credential is missing. Please try again.' });
+    }
+
+    let payload = null;
+
+    if (GOOGLE_CLIENT_ID) {
+      const ticket = await googleClient.verifyIdToken({
+        idToken: credential,
+        audience: GOOGLE_CLIENT_ID,
+      });
+      payload = ticket.getPayload();
+    } else {
+      const parts = credential.split('.');
+      if (parts.length === 3) {
+        payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+      }
+    }
+
+    const email = String(payload?.email || '').trim().toLowerCase();
+    if (!email || !EMAIL_REGEX.test(email)) {
+      return res
+        .status(400)
+        .json({ error: 'Could not read a valid email from Google account.' });
+    }
+
+    const name = String(payload?.name || '').trim() || formatNameFromEmail(email);
+    const avatar = String(payload?.picture || '').trim();
+    const emailVerified = payload?.email_verified !== false;
+    const role = resolveRole(email, requestedRole);
+
+    let userRow = await findUserByEmail(email);
+
+    if (userRow) {
+      const updatedRes = await query(
+        `UPDATE users
+         SET name = COALESCE(NULLIF($1, ''), name),
+             avatar = COALESCE(NULLIF($2, ''), avatar),
+             role = $3,
+             provider = 'google',
+             email_verified = $4,
+             updated_at = NOW()
+         WHERE id = $5
+         RETURNING id, name, email, role, avatar, provider, email_verified`,
+        [name, avatar, resolveRole(email, userRow.role || role), emailVerified, userRow.id]
       );
-
-      let activeRecord;
-      if (existingUser) {
-        activeRecord = {
-          ...existingUser,
-          name: existingUser.name || googleProfile.name,
-          role: resolvedRole,
-          avatar: googleProfile.picture || existingUser.avatar || '',
-          provider: 'google',
-          emailVerified: true,
-        };
-      } else {
-        activeRecord = {
-          id: `google-${googleProfile.sub || crypto.randomUUID()}`,
-          name: googleProfile.name,
-          email: googleProfile.email,
-          passwordHash: '',
-          role: resolvedRole,
-          avatar: googleProfile.picture,
-          provider: 'google',
-          emailVerified: true,
-          createdAt: new Date().toISOString(),
-        };
-      }
-
-      usersByEmail.set(googleProfile.email, activeRecord);
-      saveDbToDisk();
-
-      const publicUser = toPublicUser(activeRecord);
-      upsertOnlineUser(publicUser);
-      broadcastOnlineUsers();
-
-      const token = issueSessionToken(googleProfile.email);
-
-      return res.status(200).json({
-        ok: true,
-        user: publicUser,
-        token,
-      });
-    } catch (err) {
-      return res.status(401).json({
-        error: err?.message || 'Google authentication failed.',
-      });
-    }
-  });
-
-  // 6. Heartbeat to keep active user online
-  app.post('/api/auth/heartbeat', (req, res) => {
-    const email = normalizeEmail(
-      req.body?.email || req.headers['x-user-email'] || ''
-    );
-    if (!email) {
-      return res.status(400).json({ error: 'User email is required.' });
+      userRow = updatedRes.rows[0];
+    } else {
+      const id = `google-${payload?.sub || crypto.randomUUID()}`;
+      const insertedRes = await query(
+        `INSERT INTO users (id, name, email, password_hash, role, avatar, provider, email_verified)
+         VALUES ($1, $2, $3, NULL, $4, $5, 'google', $6)
+         RETURNING id, name, email, role, avatar, provider, email_verified`,
+        [id, name, email, role, avatar, emailVerified]
+      );
+      userRow = insertedRes.rows[0];
     }
 
-    const storedUser = usersByEmail.get(email);
-    const record = upsertOnlineUser({
-      email,
-      name: req.body?.name || storedUser?.name,
-      role: req.body?.role || req.headers['x-user-role'] || storedUser?.role || 'member',
-      provider: storedUser?.provider || 'email',
-    });
-
-    broadcastOnlineUsers();
-    return res.status(200).json({
-      ok: true,
-      user: record,
-      ...getOnlineSnapshot(),
-    });
-  });
-
-  // 7. Logout & remove from online users
-  app.post('/api/auth/logout', (req, res) => {
-    const email = normalizeEmail(
-      req.body?.email || req.headers['x-user-email'] || req.query?.email || ''
-    );
-    const removed = email ? removeOnlineUser(email) : false;
-    if (removed) {
-      broadcastOnlineUsers();
-    }
-    return res.status(200).json({ ok: true, ...getOnlineSnapshot() });
-  });
-
-  // 8. Fetch current online users snapshot
-  app.get('/api/online-users', (req, res) => {
-    return res.status(200).json(getOnlineSnapshot());
-  });
-
-  // Real-Time Server-Sent Events (SSE) stream
-  app.get('/api/live/stream', (req, res) => {
-    const queryEmail = normalizeEmail(req.query?.email);
-    const queryName = String(req.query?.name || '').trim();
-    const queryRole = String(req.query?.role || '').trim();
-
-    if (queryEmail) {
-      const storedUser = usersByEmail.get(queryEmail);
-      upsertOnlineUser({
-        email: queryEmail,
-        name: queryName || storedUser?.name,
-        role: queryRole || storedUser?.role || 'member',
-        provider: storedUser?.provider || 'email',
-      });
-    }
-
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache, no-transform');
-    res.setHeader('Connection', 'keep-alive');
-    res.flushHeaders?.();
-
-    sendToSubscriber(res, 'connected', { ok: true, at: Date.now() });
-    sendToSubscriber(res, 'online-users', {
-      ...getOnlineSnapshot(),
-      timestamp: Date.now(),
-    });
-
-    liveSubscribers.add(res);
-
-    if (queryEmail) {
-      broadcastOnlineUsers();
-    }
-
-    const keepAlive = setInterval(() => {
-      try {
-        res.write(': ping\n\n');
-      } catch {
-        clearInterval(keepAlive);
-        liveSubscribers.delete(res);
-      }
-    }, 25000);
-
-    req.on('close', () => {
-      clearInterval(keepAlive);
-      liveSubscribers.delete(res);
-    });
-  });
-
-  // Projects API
-  app.get('/api/projects', (req, res) => {
-    return res.status(200).json(projectsStore);
-  });
-
-  app.post('/api/projects', (req, res) => {
-    const body = req.body || {};
-    const projectTitle = String(body.name || body.title || 'Untitled Project').trim();
-    const newProject = {
-      id: body.id || `proj-${crypto.randomUUID()}`,
-      name: projectTitle,
-      title: projectTitle,
-      category: String(body.category || 'General').trim(),
-      progress: Number.isFinite(Number(body.progress)) ? Number(body.progress) : 0,
-      status: String(body.status || 'In Progress').trim(),
-      userId: String(body.userId || '').trim(),
-      userEmail: normalizeEmail(body.userEmail || body.email || ''),
-      assignee: String(body.assignee || body.userName || 'Team Member').trim(),
-      updatedAt: new Date().toISOString(),
-    };
-
-    projectsStore.unshift(newProject);
-    saveDbToDisk();
-    broadcastLiveEvent({ entity: 'project', action: 'created', item: newProject });
-    return res.status(201).json(newProject);
-  });
-
-  app.put('/api/projects/:id', (req, res) => {
-    const { id } = req.params;
-    const idx = projectsStore.findIndex((p) => String(p.id) === String(id));
-    if (idx === -1) {
-      return res.status(404).json({ error: 'Project not found.' });
-    }
-    const updated = {
-      ...projectsStore[idx],
-      ...(req.body || {}),
-      updatedAt: new Date().toISOString(),
-    };
-    projectsStore[idx] = updated;
-    saveDbToDisk();
-    broadcastLiveEvent({ entity: 'project', action: 'updated', item: updated });
-    return res.status(200).json(updated);
-  });
-
-  app.delete('/api/projects/:id', (req, res) => {
-    const { id } = req.params;
-    const idx = projectsStore.findIndex((p) => String(p.id) === String(id));
-    if (idx === -1) {
-      return res.status(404).json({ error: 'Project not found.' });
-    }
-    projectsStore.splice(idx, 1);
-    saveDbToDisk();
-    broadcastLiveEvent({ entity: 'project', action: 'deleted', id });
-    return res.status(200).json({ ok: true, id });
-  });
-
-  // Tasks API
-  app.get('/api/tasks', (req, res) => {
-    return res.status(200).json(tasksStore);
-  });
-
-  app.post('/api/tasks', (req, res) => {
-    const body = req.body || {};
-    const taskTitle = String(body.title || body.name || 'Untitled Task').trim();
-    const newTask = {
-      id: body.id || `task-${crypto.randomUUID()}`,
-      title: taskTitle,
-      projectName: String(body.projectName || body.project || 'General').trim(),
-      status: String(body.status || 'In Progress').trim(),
-      completed: Boolean(body.completed),
-      userId: String(body.userId || '').trim(),
-      userEmail: normalizeEmail(body.userEmail || body.email || ''),
-      assignee: String(body.assignee || body.userName || 'Team Member').trim(),
-      updatedAt: new Date().toISOString(),
-    };
-
-    tasksStore.unshift(newTask);
-    saveDbToDisk();
-    broadcastLiveEvent({ entity: 'task', action: 'created', item: newTask });
-    return res.status(201).json(newTask);
-  });
-
-  app.put('/api/tasks/:id', (req, res) => {
-    const { id } = req.params;
-    const idx = tasksStore.findIndex((t) => String(t.id) === String(id));
-    if (idx === -1) {
-      return res.status(404).json({ error: 'Task not found.' });
-    }
-    const updated = {
-      ...tasksStore[idx],
-      ...(req.body || {}),
-      updatedAt: new Date().toISOString(),
-    };
-    tasksStore[idx] = updated;
-    saveDbToDisk();
-    broadcastLiveEvent({ entity: 'task', action: 'updated', item: updated });
-    return res.status(200).json(updated);
-  });
-
-  app.patch('/api/tasks/:id/status', (req, res) => {
-    const { id } = req.params;
-    const idx = tasksStore.findIndex((t) => String(t.id) === String(id));
-    if (idx === -1) {
-      return res.status(404).json({ error: 'Task not found.' });
-    }
-    const nextStatus = String(req.body?.status || 'In Progress').trim();
-    const updated = {
-      ...tasksStore[idx],
-      status: nextStatus,
-      completed: ['completed', 'done', 'shipped'].includes(nextStatus.toLowerCase()),
-      updatedAt: new Date().toISOString(),
-    };
-    tasksStore[idx] = updated;
-    saveDbToDisk();
-    broadcastLiveEvent({ entity: 'task', action: 'status-updated', item: updated });
-    return res.status(200).json(updated);
-  });
-
-  // Admin-only task deletion
-  app.delete('/api/tasks/:id', (req, res) => {
-    if (!isAdminRequest(req)) {
-      return res.status(403).json({
-        error: 'Only administrators can delete tasks.',
-      });
-    }
-
-    const { id } = req.params;
-    const idx = tasksStore.findIndex((t) => String(t.id) === String(id));
-    if (idx === -1) {
-      return res.status(404).json({ error: 'Task not found.' });
-    }
-    const removedTask = tasksStore[idx];
-    tasksStore.splice(idx, 1);
-    saveDbToDisk();
-    broadcastLiveEvent({ entity: 'task', action: 'deleted', id, item: removedTask });
-    return res.status(200).json({ ok: true, id });
-  });
-
-  if (fs.existsSync(distDir)) {
-    app.use(express.static(distDir));
-
-    app.get('/{*splat}', (req, res, next) => {
-      if (req.path.startsWith('/api') || req.path === '/health') {
-        return next();
-      }
-      return res.sendFile(path.join(distDir, 'index.html'));
+    const session = await issueAuthSession(userRow);
+    return res.json({ ok: true, ...session });
+  } catch (err) {
+    console.error('[POST /api/auth/google]', err);
+    return res.status(401).json({
+      error:
+        err?.message || 'Google authentication failed. Please check Client ID and origin.',
     });
   }
+});
 
+app.post('/api/auth/refresh', async (req, res) => {
+  try {
+    const refreshToken = String(req.body?.refreshToken || '').trim();
+    if (!refreshToken) {
+      return res.status(400).json({ error: 'Refresh token is required.' });
+    }
+
+    const decoded = verifyToken(refreshToken, JWT_REFRESH_SECRET);
+    if (!decoded?.sub) {
+      return res.status(401).json({ error: 'Invalid or expired refresh token.' });
+    }
+
+    const found = await query(
+      `SELECT id, name, email, role, avatar, provider, email_verified, refresh_token
+       FROM users
+       WHERE id = $1
+       LIMIT 1`,
+      [decoded.sub]
+    );
+
+    const userRow = found.rows[0];
+    if (!userRow || userRow.refresh_token !== refreshToken) {
+      return res.status(401).json({ error: 'Refresh token is no longer active.' });
+    }
+
+    const session = await issueAuthSession(userRow);
+    return res.json({ ok: true, ...session });
+  } catch (err) {
+    console.error('[POST /api/auth/refresh]', err);
+    return res.status(500).json({ error: 'Could not refresh session.' });
+  }
+});
+
+app.post('/api/auth/logout', async (req, res) => {
+  try {
+    const refreshToken = String(req.body?.refreshToken || '').trim();
+    if (refreshToken) {
+      await query(
+        `UPDATE users SET refresh_token = NULL, updated_at = NOW() WHERE refresh_token = $1`,
+        [refreshToken]
+      );
+    }
+  } catch {
+    // Ignore errors on logout
+  }
+  return res.json({ ok: true });
+});
+
+app.use('/api', attachUser);
+
+app.get('/api/auth/me', (req, res) => {
+  if (!req.user) {
+    return res.status(401).json({ error: 'Not authenticated' });
+  }
+  return res.json({ ok: true, user: req.user });
+});
+
+app.use((err, _req, res, _next) => {
+  console.error('[Unhandled Server Error]', err);
+  return res.status(500).json({ error: 'Internal server error' });
+});
+
+export function createApp() {
   return app;
 }
 
-export default createApp;
+export default app;

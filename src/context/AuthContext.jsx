@@ -16,6 +16,21 @@ function normalizeErrorMessage(err, fallback = "Authentication request failed.")
   return err.message || fallback;
 }
 
+function clearAuthStorage() {
+  try {
+    localStorage.removeItem("workpulse_token");
+    localStorage.removeItem("workpulse_refresh_token");
+    localStorage.removeItem("workpulse_session");
+    localStorage.removeItem("workpulse_user");
+    localStorage.removeItem("workpulse_current_user");
+    sessionStorage.removeItem("workpulse_token");
+    sessionStorage.removeItem("workpulse_refresh_token");
+    sessionStorage.removeItem("workpulse_current_user");
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
     try {
@@ -25,121 +40,151 @@ export function AuthProvider({ children }) {
     }
   });
   const [authLoading, setAuthLoading] = useState(false);
-  const [authError, setAuthError] = useState(null);
+  const [authError, setAuthError] = useState("");
 
   const clearAuthError = useCallback(() => {
-    setAuthError(null);
+    setAuthError("");
   }, []);
 
-  const login = useCallback(async (credentials) => {
-    setAuthLoading(true);
-    setAuthError(null);
+  const refreshUser = useCallback(() => {
     try {
-      const data = await authService.login(credentials);
-      const nextUser = data?.user ?? authService.getCurrentUser() ?? null;
-      setUser(nextUser);
-      return data;
+      const current = authService.getCurrentUser();
+      setUser(current || null);
+      return current || null;
+    } catch {
+      setUser(null);
+      return null;
+    }
+  }, []);
+
+  const login = useCallback(async ({ email, password, rememberMe = true }) => {
+    setAuthLoading(true);
+    setAuthError("");
+    try {
+      const result = await authService.login({ email, password, rememberMe });
+      const nextUser = result?.user || authService.getCurrentUser();
+      setUser(nextUser || null);
+      return { ok: true, user: nextUser, data: result };
     } catch (err) {
       const message = normalizeErrorMessage(err, "Unable to sign in.");
       setAuthError(message);
-      throw new Error(message);
+      return { ok: false, error: message };
     } finally {
       setAuthLoading(false);
     }
   }, []);
 
-  const register = useCallback(async (userData) => {
-    setAuthLoading(true);
-    setAuthError(null);
-    try {
-      const data = await authService.register(userData);
-      const nextUser = data?.user ?? authService.getCurrentUser() ?? null;
-      setUser(nextUser);
-      return data;
-    } catch (err) {
-      const message = normalizeErrorMessage(err, "Unable to create account.");
-      setAuthError(message);
-      throw new Error(message);
-    } finally {
-      setAuthLoading(false);
-    }
-  }, []);
-
-  const loginWithGoogle = useCallback(async (payload) => {
-    setAuthLoading(true);
-    setAuthError(null);
-    try {
-      const data = await authService.loginWithGoogle(payload);
-      const nextUser = data?.user ?? authService.getCurrentUser() ?? null;
-      setUser(nextUser);
-      return data;
-    } catch (err) {
-      const message = normalizeErrorMessage(err, "Unable to continue with Google.");
-      setAuthError(message);
-      throw new Error(message);
-    } finally {
-      setAuthLoading(false);
-    }
-  }, []);
-
-  const updateProfile = useCallback((updatedFields = {}) => {
-    setUser((prev) => {
-      if (!prev) return prev;
-      const nextUser = { ...prev, ...updatedFields };
+  const register = useCallback(
+    async ({ name, email, password, role = ROLES.MEMBER, emailVerified = false }) => {
+      setAuthLoading(true);
+      setAuthError("");
       try {
-        localStorage.setItem("workpulse_user", JSON.stringify(nextUser));
-        localStorage.setItem("workpulse_current_user", JSON.stringify(nextUser));
-      } catch {
-        // Ignore storage errors
+        const result = await authService.register({
+          name,
+          email,
+          password,
+          role,
+          emailVerified,
+        });
+        const nextUser = result?.user || authService.getCurrentUser();
+        setUser(nextUser || null);
+        return { ok: true, user: nextUser, data: result };
+      } catch (err) {
+        const message = normalizeErrorMessage(err, "Unable to create account.");
+        setAuthError(message);
+        return { ok: false, error: message };
+      } finally {
+        setAuthLoading(false);
       }
-      return nextUser;
-    });
-  }, []);
+    },
+    []
+  );
+
+  const loginWithGoogle = useCallback(
+    async ({ credential, role = ROLES.MEMBER }) => {
+      setAuthLoading(true);
+      setAuthError("");
+      try {
+        const result = await authService.loginWithGoogle({ credential, role });
+        if (result?.requiresOtp) {
+          return {
+            ok: true,
+            requiresOtp: true,
+            email: result.email,
+            previewCode: result.previewCode,
+            message: result.message,
+          };
+        }
+        const nextUser = result?.user || authService.getCurrentUser();
+        setUser(nextUser || null);
+        return { ok: true, user: nextUser, data: result };
+      } catch (err) {
+        const message = normalizeErrorMessage(err, "Google sign-in failed.");
+        setAuthError(message);
+        return { ok: false, error: message };
+      } finally {
+        setAuthLoading(false);
+      }
+    },
+    []
+  );
 
   const logout = useCallback(async () => {
     setAuthLoading(true);
-    setAuthError(null);
+    setAuthError("");
     try {
       await authService.logout();
-    } catch (err) {
-      setAuthError(normalizeErrorMessage(err, "Signed out locally with warnings."));
+    } catch {
+      // Ignore logout error and still clear local state
     } finally {
+      clearAuthStorage();
       setUser(null);
       setAuthLoading(false);
     }
   }, []);
 
+  const role = user?.role || ROLES.MEMBER;
+  const isAuthenticated = Boolean(user);
+  const isAdmin = role === ROLES.ADMIN;
+
   const can = useCallback(
-    (permission) => hasPermission(user?.role || ROLES.MEMBER, permission),
-    [user?.role]
+    (permission) => hasPermission(role, permission),
+    [role]
   );
 
   const value = useMemo(
     () => ({
       user,
-      role: user?.role || ROLES.MEMBER,
-      isAuthenticated: Boolean(user),
+      role,
+      isAuthenticated,
+      isAdmin,
       authLoading,
+      loading: authLoading,
       authError,
+      error: authError,
       login,
       register,
       loginWithGoogle,
-      updateProfile,
       logout,
-      can,
+      refreshUser,
       clearAuthError,
+      can,
+      hasPermission: can,
     }),
     [
       user,
+      role,
+      isAuthenticated,
+      isAdmin,
       authLoading,
       authError,
       login,
       register,
       loginWithGoogle,
-      updateProfile,
       logout,
-      can,
+      refreshUser,
       clearAuthError,
+      can,
     ]
   );
 
@@ -149,7 +194,7 @@ export function AuthProvider({ children }) {
 export function useAuth() {
   const ctx = useContext(AuthContext);
   if (!ctx) {
-    throw new Error("useAuth must be used inside AuthProvider");
+    throw new Error("useAuth must be used within an AuthProvider.");
   }
   return ctx;
 }
