@@ -15,7 +15,7 @@ import { validateAssist, createAssist } from './controllers/aiController.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const distDir = path.resolve(__dirname, '..', 'dist');
-const dbFilePath = path.resolve(__dirname, 'workpulse-db.json');
+const dbFilePath = process.env.WORKPULSE_DB_FILE || path.resolve(__dirname, 'workpulse-db.json');
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const OTP_TTL_MS = 5 * 60 * 1000; // 5 minutes
