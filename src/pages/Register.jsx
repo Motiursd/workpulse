@@ -43,7 +43,6 @@ function validateRegisterForm({
   role,
   password,
   confirmPassword,
-  emailVerified,
 }) {
   const fieldErrors = {};
   const cleanName = fullName.trim();
@@ -60,9 +59,6 @@ function validateRegisterForm({
   } else if (!EMAIL_REGEX.test(cleanEmail)) {
     fieldErrors.email =
       "Please enter a valid email address (e.g., name@example.com).";
-  } else if (!emailVerified) {
-    fieldErrors.email =
-      "Please verify your email address with the 6-digit code.";
   }
 
   if (!role || !role.trim()) {
@@ -148,7 +144,6 @@ const Register = () => {
     role,
     password,
     confirmPassword,
-    emailVerified,
     ...overrides,
   });
 
@@ -162,24 +157,19 @@ const Register = () => {
   const handleFieldChange = (field, value) => {
     resetExternalErrors();
 
-    let nextVerified = emailVerified;
     if (field === "email") {
       setEmail(value);
       setEmailVerified(false);
       setOtpSent(false);
       setOtpCode("");
       setOtpInfo("");
-      nextVerified = false;
     }
     if (field === "fullName") setFullName(value);
     if (field === "role") setRole(value);
     if (field === "password") setPassword(value);
     if (field === "confirmPassword") setConfirmPassword(value);
 
-    const nextValues = getCurrentValues({
-      [field]: value,
-      emailVerified: nextVerified,
-    });
+    const nextValues = getCurrentValues({ [field]: value });
     const nextValidation = validateRegisterForm(nextValues);
 
     setErrors((prev) => {
@@ -207,7 +197,9 @@ const Register = () => {
   };
 
   const handleSendOtp = async () => {
-    if (isBusy) return;
+    if (isBusy || typeof authService?.requestEmailVerificationCode !== "function") {
+      return;
+    }
     resetExternalErrors();
     setOtpInfo("");
     setTouched((prev) => ({ ...prev, email: true }));
@@ -246,7 +238,9 @@ const Register = () => {
   };
 
   const handleVerifyOtp = async () => {
-    if (isBusy) return;
+    if (isBusy || typeof authService?.verifyEmailCode !== "function") {
+      return;
+    }
     resetExternalErrors();
 
     const cleanEmail = email.trim().toLowerCase();
@@ -313,7 +307,7 @@ const Register = () => {
           email: cleanEmail,
           role,
           password,
-          emailVerified: true,
+          emailVerified,
         })
       );
 
@@ -360,6 +354,7 @@ const Register = () => {
 
   const getInputStyle = (hasError) => ({
     width: "100%",
+    minWidth: 0,
     padding: "10px 12px",
     borderRadius: "8px",
     border: hasError ? "1px solid #ef4444" : "1px solid #cbd5e1",
@@ -382,32 +377,44 @@ const Register = () => {
     marginTop: "4px",
     fontSize: "12px",
     color: "#dc2626",
+    overflowWrap: "anywhere",
   };
 
   return (
     <div
       style={{
-        minHeight: "100vh",
+        minHeight: "100dvh",
+        width: "100%",
+        overflowX: "hidden",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        padding: "24px",
+        padding: "clamp(14px, 4vw, 24px)",
         backgroundColor: "#f8fafc",
+        boxSizing: "border-box",
       }}
     >
       <div
         style={{
           width: "100%",
           maxWidth: "440px",
+          minWidth: 0,
           backgroundColor: "#ffffff",
           borderRadius: "12px",
-          padding: "28px",
+          padding: "clamp(18px, 5vw, 28px)",
           boxShadow: "0 10px 25px rgba(15, 23, 42, 0.08)",
           border: "1px solid #e2e8f0",
+          boxSizing: "border-box",
         }}
       >
         <div style={{ marginBottom: "20px", textAlign: "center" }}>
-          <h1 style={{ margin: "0 0 6px", fontSize: "24px", color: "#0f172a" }}>
+          <h1
+            style={{
+              margin: "0 0 6px",
+              fontSize: "clamp(20px, 5vw, 24px)",
+              color: "#0f172a",
+            }}
+          >
             Create WorkPulse Account
           </h1>
           <p style={{ margin: 0, fontSize: "14px", color: "#64748b" }}>
@@ -426,6 +433,7 @@ const Register = () => {
               border: "1px solid #fecaca",
               color: "#b91c1c",
               fontSize: "13px",
+              overflowWrap: "anywhere",
             }}
           >
             {displayError}
@@ -433,7 +441,7 @@ const Register = () => {
         )}
 
         <form onSubmit={handleSubmit} noValidate>
-          <div style={{ marginBottom: "14px" }}>
+          <div style={{ marginBottom: "14px", minWidth: 0 }}>
             <label htmlFor="fullName" style={labelStyle}>
               Full Name
             </label>
@@ -453,11 +461,18 @@ const Register = () => {
             )}
           </div>
 
-          <div style={{ marginBottom: "14px" }}>
+          <div style={{ marginBottom: "14px", minWidth: 0 }}>
             <label htmlFor="email" style={labelStyle}>
               Email Address
             </label>
-            <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: "8px",
+                alignItems: "center",
+              }}
+            >
               <input
                 id="email"
                 name="email"
@@ -469,7 +484,7 @@ const Register = () => {
                 disabled={isBusy || emailVerified}
                 style={{
                   ...getInputStyle(Boolean(errors.email)),
-                  flex: 1,
+                  flex: "1 1 180px",
                 }}
               />
               <button
@@ -503,6 +518,7 @@ const Register = () => {
                   fontSize: "12px",
                   color: emailVerified ? "#15803d" : "#2563eb",
                   fontWeight: 500,
+                  overflowWrap: "anywhere",
                 }}
               >
                 {otpInfo}
@@ -513,6 +529,7 @@ const Register = () => {
               <div
                 style={{
                   display: "flex",
+                  flexWrap: "wrap",
                   gap: "8px",
                   marginTop: "8px",
                   alignItems: "center",
@@ -528,7 +545,10 @@ const Register = () => {
                   }
                   placeholder="6-digit code"
                   disabled={isBusy}
-                  style={{ ...getInputStyle(false), flex: 1 }}
+                  style={{
+                    ...getInputStyle(false),
+                    flex: "1 1 150px",
+                  }}
                 />
                 <button
                   type="button"
@@ -557,7 +577,7 @@ const Register = () => {
             {errors.email && <p style={fieldErrorStyle}>{errors.email}</p>}
           </div>
 
-          <div style={{ marginBottom: "14px" }}>
+          <div style={{ marginBottom: "14px", minWidth: 0 }}>
             <label htmlFor="role" style={labelStyle}>
               Role
             </label>
@@ -579,7 +599,7 @@ const Register = () => {
             {errors.role && <p style={fieldErrorStyle}>{errors.role}</p>}
           </div>
 
-          <div style={{ marginBottom: "14px" }}>
+          <div style={{ marginBottom: "14px", minWidth: 0 }}>
             <label htmlFor="password" style={labelStyle}>
               Password
             </label>
@@ -657,7 +677,7 @@ const Register = () => {
             )}
           </div>
 
-          <div style={{ marginBottom: "20px" }}>
+          <div style={{ marginBottom: "20px", minWidth: 0 }}>
             <label htmlFor="confirmPassword" style={labelStyle}>
               Confirm Password
             </label>
