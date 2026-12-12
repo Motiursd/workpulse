@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "jest --coverage",
+    "test:be05": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config jest.be05.config.cjs --runInBand --coverage",
     "start": "node server/index.js",
     "test:health": "node --test server/health.test.js"
   },
@@ -22,7 +23,7 @@
   "devDependencies": {
     "@babel/core": "^7.26.0",
     "@babel/preset-env": "^7.26.0",
-    "@babel/preset-react": "^8.1.5",
+    "@babel/preset-react": "^7.26.3",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",

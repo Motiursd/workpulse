@@ -1,4 +1,5 @@
-const BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api';
+const BASE_URL = (import.meta.env?.VITE_API_BASE_URL || 'http://localhost:5000/api')
+  .replace(/\/+$/, '');
 const TOKEN_KEY = 'workpulse_token';
 
 export function getAuthToken() {
@@ -13,60 +14,51 @@ export function setAuthToken(token) {
   }
 }
 
+export class ApiConnectionError extends Error {}
+
 export async function apiRequest(endpoint, options = {}) {
   const token = getAuthToken();
-  const headers = {
-    'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...(options.headers || {}),
-  };
+  const headers = new Headers(options.headers);
+  if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+  if (token && !headers.has('Authorization')) headers.set('Authorization', 'Bearer ' + token);
 
-  const url = `${BASE_URL}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
-
+  const url = BASE_URL + '/' + endpoint.replace(/^\/+/, '');
+  let response;
   try {
-    const response = await fetch(url, {
-      ...options,
-      headers,
-    });
-
-    const contentType = response.headers.get('content-type') || '';
-    const payload = contentType.includes('application/json')
-      ? await response.json()
-      : await response.text();
-
-    if (!response.ok) {
-      if (response.status === 401) {
-        setAuthToken(null);
-      }
-      const message =
-        (typeof payload === 'object' && (payload?.message || payload?.error)) ||
-        `Request failed with status ${response.status}`;
-      throw new Error(message);
-    }
-
-    if (
-      payload &&
-      typeof payload === 'object' &&
-      'success' in payload &&
-      'data' in payload
-    ) {
-      return payload.data;
-    }
-
-    return payload;
+    response = await fetch(url, { ...options, headers });
   } catch (error) {
-    throw new Error(error?.message || 'Network error occurred');
+    if (error?.name === 'AbortError') throw error;
+    throw new ApiConnectionError('Unable to reach the WorkPulse API.', { cause: error });
   }
+
+  const contentType = response.headers.get('content-type') || '';
+  let payload = null;
+  if (response.status !== 204) {
+    payload = contentType.includes('application/json') ? await response.json() : await response.text();
+  }
+
+  if (!response.ok) {
+    if (response.status === 401) setAuthToken(null);
+    const message = payload?.message || payload?.error || 'Request failed with status ' + response.status;
+    const seconds = Number(response.headers.get('Retry-After'));
+    if (response.status === 429 && Number.isInteger(seconds) && seconds > 0) {
+      throw new Error(message + ' Try again in ' + seconds + ' seconds.');
+    }
+    throw new Error(message);
+  }
+
+  if (payload && typeof payload === 'object' && 'success' in payload && 'data' in payload) {
+    return payload.data;
+  }
+  return payload;
+}
+
+function post(endpoint, data) {
+  return apiRequest(endpoint, { method: 'POST', body: JSON.stringify(data) });
 }
 
 export function mockDelay(ms = 200) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return new Promise(resolve => setTimeout(resolve, ms));
 }
-const apiClient = {
-  getAuthToken,
-  setAuthToken,
-  apiRequest,
-  mockDelay,
-};
 
-export default apiClient;
+export default { apiRequest, post, getAuthToken, setAuthToken, mockDelay };
