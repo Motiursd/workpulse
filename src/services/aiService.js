@@ -1,4 +1,4 @@
-import apiClient from './apiClient';
+import apiClient, { ApiConnectionError } from './apiClient.js';
 
 export const PROMPT_TEMPLATES = [
   {
@@ -28,35 +28,26 @@ function buildFallbackResponse(promptText, contextLabel = 'WorkPulse') {
     '2. Implement the core flow with loading, empty, and error handling.',
     '3. Verify behavior across light/dark themes and mobile/desktop screens.',
     '',
-    '(Fallback mode active — ready to connect to live /api/ai endpoint once backend is available.)',
+    '(Offline suggestion: the WorkPulse backend could not be reached.)',
   ].join('\n');
 }
 
 export async function generateAIAssistance({ prompt, contextTitle = 'WorkPulse' }) {
   const cleanPrompt = String(prompt || '').trim();
-  if (!cleanPrompt) {
-    throw new Error('Please enter a prompt or select a template.');
-  }
+  if (!cleanPrompt) throw new Error('Please enter a prompt or select a template.');
 
   try {
-    if (apiClient && typeof apiClient.post === 'function') {
-      const response = await apiClient.post('/ai/assist', {
-        prompt: cleanPrompt,
-        context: contextTitle,
-      });
-      const data = response?.data ?? response;
-      const replyText = data?.reply || data?.message || data?.result;
-      if (replyText) {
-        return { text: String(replyText), source: 'backend' };
-      }
+    const data = await apiClient.post('/ai/assist', {
+      prompt: cleanPrompt,
+      context: contextTitle
+    });
+    if (typeof data?.reply !== 'string' || !data.reply.trim() ||
+        typeof data.fallback !== 'boolean') {
+      throw new Error('The WorkPulse API returned an invalid AI response.');
     }
-  } catch {
-    // Graceful fallback when backend AI route is not yet wired or times out
+    return { text: data.reply, source: data.fallback ? 'fallback' : 'backend' };
+  } catch (error) {
+    if (!(error instanceof ApiConnectionError)) throw error;
+    return { text: buildFallbackResponse(cleanPrompt, contextTitle), source: 'fallback' };
   }
-
-  await new Promise((resolve) => setTimeout(resolve, 450));
-  return {
-    text: buildFallbackResponse(cleanPrompt, contextTitle),
-    source: 'fallback',
-  };
 }

@@ -1,14 +1,24 @@
 import crypto from 'crypto';
 import express from 'express';
 import cors from 'cors';
+<<<<<<< HEAD
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import { OAuth2Client } from 'google-auth-library';
 import { query } from './db.js';
 import { ensureWorkpulseSchema } from './workpulse-db.js';
+=======
+import projectRoutes from './routes/projectRoutes.js';
+import taskRoutes from './routes/taskRoutes.js';
+import { jsonError } from './management.js';
+import { requestLogger, apiNotFound, errorHandler } from './middleware/http.js';
+import { aiRateLimit } from './middleware/aiRateLimit.js';
+import { validateAssist, createAssist } from './controllers/aiController.js';
+>>>>>>> 0a967758ad2528a0d055d75b6fc01be502aa1579
 
 const app = express();
 
+<<<<<<< HEAD
 const JWT_SECRET = process.env.JWT_SECRET || 'dev_workpulse_jwt_secret_change_in_prod';
 const JWT_REFRESH_SECRET =
   process.env.JWT_REFRESH_SECRET || 'dev_workpulse_refresh_secret_change_in_prod';
@@ -19,6 +29,12 @@ const ADMIN_EMAILS = String(process.env.ADMIN_EMAILS || 'motiur0883@gmail.com')
   .filter(Boolean);
 
 const googleClient = new OAuth2Client(GOOGLE_CLIENT_ID || undefined);
+=======
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const distDir = path.resolve(__dirname, '..', 'dist');
+const dbFilePath = process.env.WORKPULSE_DB_FILE || path.resolve(__dirname, 'workpulse-db.json');
+>>>>>>> 0a967758ad2528a0d055d75b6fc01be502aa1579
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const OTP_TTL_MS = 5 * 60 * 1000;
@@ -186,6 +202,7 @@ async function issueAuthSession(userRow) {
   return { user: safeUser, accessToken, refreshToken };
 }
 
+<<<<<<< HEAD
 async function findUserByEmail(email) {
   const normalized = String(email || '').trim().toLowerCase();
   const res = await query(
@@ -194,6 +211,21 @@ async function findUserByEmail(email) {
      WHERE LOWER(email) = $1
      LIMIT 1`,
     [normalized]
+=======
+export function createApp(clientUrl, aiOptions = {}) {
+  const app = express();
+  app.use(requestLogger);
+
+  const allowedOrigins = Array.isArray(clientUrl)
+    ? clientUrl.filter(Boolean)
+    : [clientUrl].filter(Boolean);
+
+  app.use(
+    cors({
+      origin: allowedOrigins.length > 0 ? allowedOrigins : true,
+      credentials: true,
+    })
+>>>>>>> 0a967758ad2528a0d055d75b6fc01be502aa1579
   );
   return res.rows[0] || null;
 }
@@ -207,11 +239,21 @@ async function attachUser(req, _res, next) {
       return next();
     }
 
+<<<<<<< HEAD
     const decoded = verifyToken(token, JWT_SECRET);
     if (!decoded?.sub) {
       req.user = null;
       return next();
     }
+=======
+  app.post('/api/ai/assist', aiRateLimit(), validateAssist, createAssist(aiOptions));
+
+  app.get('/health', (req, res) => {
+    res.status(200).json({ status: 'ok' });
+  });
+  app.locals.projects = new Map();
+  app.locals.tasks = new Map();
+>>>>>>> 0a967758ad2528a0d055d75b6fc01be502aa1579
 
     const res = await query(
       `SELECT id, name, email, role, avatar, provider, email_verified
@@ -226,6 +268,7 @@ async function attachUser(req, _res, next) {
       return next();
     }
 
+<<<<<<< HEAD
     const u = res.rows[0];
     req.user = {
       id: u.id,
@@ -309,6 +352,11 @@ app.post('/api/auth/send-otp', async (req, res) => {
     const password = String(req.body?.password || '');
     const purpose = req.body?.purpose === 'signin' ? 'signin' : 'register';
 
+=======
+  // 1. Send 6-digit email verification code
+  app.post('/api/auth/send-otp', async (req, res) => {
+    const email = normalizeEmail(req.body?.email);
+>>>>>>> 0a967758ad2528a0d055d75b6fc01be502aa1579
     if (!email || !EMAIL_REGEX.test(email)) {
       return res.status(400).json({ error: 'Please enter a valid email address.' });
     }
@@ -366,7 +414,18 @@ app.post('/api/auth/send-otp', async (req, res) => {
       verified: false,
     });
 
+<<<<<<< HEAD
     return res.json({
+=======
+    const smtpResult = await trySendEmailViaSmtp({ to: email, code });
+    const isProd = process.env.NODE_ENV === 'production';
+
+    if (!smtpResult.sent && !isProd) {
+      console.warn(JSON.stringify({ event: 'otp_delivery_unavailable' }));
+    }
+
+    return res.status(200).json({
+>>>>>>> 0a967758ad2528a0d055d75b6fc01be502aa1579
       ok: true,
       email,
       expiresInSeconds: 300,
@@ -614,6 +673,7 @@ app.post('/api/auth/google', async (req, res) => {
       userRow = insertedRes.rows[0];
     }
 
+<<<<<<< HEAD
     const session = await issueAuthSession(userRow);
     return res.json({ ok: true, ...session });
   } catch (err) {
@@ -621,10 +681,242 @@ app.post('/api/auth/google', async (req, res) => {
     return res.status(401).json({
       error:
         err?.message || 'Google authentication failed. Please check Client ID and origin.',
+=======
+    const storedUser = usersByEmail.get(email);
+    const record = upsertOnlineUser({
+      email,
+      name: req.body?.name || storedUser?.name,
+      role: req.body?.role || req.headers['x-user-role'] || storedUser?.role || 'member',
+      provider: storedUser?.provider || 'email',
+    });
+
+    broadcastOnlineUsers();
+    return res.status(200).json({
+      ok: true,
+      user: record,
+      ...getOnlineSnapshot(),
+    });
+  });
+
+  // 7. Logout & remove from online users
+  app.post('/api/auth/logout', (req, res) => {
+    const email = normalizeEmail(
+      req.body?.email || req.headers['x-user-email'] || req.query?.email || ''
+    );
+    const removed = email ? removeOnlineUser(email) : false;
+    if (removed) {
+      broadcastOnlineUsers();
+    }
+    return res.status(200).json({ ok: true, ...getOnlineSnapshot() });
+  });
+
+  // 8. Fetch current online users snapshot
+  app.get('/api/online-users', (req, res) => {
+    return res.status(200).json(getOnlineSnapshot());
+  });
+
+  // Real-Time Server-Sent Events (SSE) stream
+  app.get('/api/live/stream', (req, res) => {
+    const queryEmail = normalizeEmail(req.query?.email);
+    const queryName = String(req.query?.name || '').trim();
+    const queryRole = String(req.query?.role || '').trim();
+
+    if (queryEmail) {
+      const storedUser = usersByEmail.get(queryEmail);
+      upsertOnlineUser({
+        email: queryEmail,
+        name: queryName || storedUser?.name,
+        role: queryRole || storedUser?.role || 'member',
+        provider: storedUser?.provider || 'email',
+      });
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    sendToSubscriber(res, 'connected', { ok: true, at: Date.now() });
+    sendToSubscriber(res, 'online-users', {
+      ...getOnlineSnapshot(),
+      timestamp: Date.now(),
+    });
+
+    liveSubscribers.add(res);
+
+    if (queryEmail) {
+      broadcastOnlineUsers();
+    }
+
+    const keepAlive = setInterval(() => {
+      try {
+        res.write(': ping\n\n');
+      } catch {
+        clearInterval(keepAlive);
+        liveSubscribers.delete(res);
+      }
+    }, 25000);
+
+    req.on('close', () => {
+      clearInterval(keepAlive);
+      liveSubscribers.delete(res);
+    });
+  });
+
+  // Projects API
+  app.get('/api/projects', (req, res) => {
+    return res.status(200).json(projectsStore);
+  });
+
+  app.post('/api/projects', (req, res) => {
+    const body = req.body || {};
+    const projectTitle = String(body.name || body.title || 'Untitled Project').trim();
+    const newProject = {
+      id: body.id || `proj-${crypto.randomUUID()}`,
+      name: projectTitle,
+      title: projectTitle,
+      category: String(body.category || 'General').trim(),
+      progress: Number.isFinite(Number(body.progress)) ? Number(body.progress) : 0,
+      status: String(body.status || 'In Progress').trim(),
+      userId: String(body.userId || '').trim(),
+      userEmail: normalizeEmail(body.userEmail || body.email || ''),
+      assignee: String(body.assignee || body.userName || 'Team Member').trim(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    projectsStore.unshift(newProject);
+    saveDbToDisk();
+    broadcastLiveEvent({ entity: 'project', action: 'created', item: newProject });
+    return res.status(201).json(newProject);
+  });
+
+  app.put('/api/projects/:id', (req, res) => {
+    const { id } = req.params;
+    const idx = projectsStore.findIndex((p) => String(p.id) === String(id));
+    if (idx === -1) {
+      return res.status(404).json({ error: 'Project not found.' });
+    }
+    const updated = {
+      ...projectsStore[idx],
+      ...(req.body || {}),
+      updatedAt: new Date().toISOString(),
+    };
+    projectsStore[idx] = updated;
+    saveDbToDisk();
+    broadcastLiveEvent({ entity: 'project', action: 'updated', item: updated });
+    return res.status(200).json(updated);
+  });
+
+  app.delete('/api/projects/:id', (req, res) => {
+    const { id } = req.params;
+    const idx = projectsStore.findIndex((p) => String(p.id) === String(id));
+    if (idx === -1) {
+      return res.status(404).json({ error: 'Project not found.' });
+    }
+    projectsStore.splice(idx, 1);
+    saveDbToDisk();
+    broadcastLiveEvent({ entity: 'project', action: 'deleted', id });
+    return res.status(200).json({ ok: true, id });
+  });
+
+  // Tasks API
+  app.get('/api/tasks', (req, res) => {
+    return res.status(200).json(tasksStore);
+  });
+
+  app.post('/api/tasks', (req, res) => {
+    const body = req.body || {};
+    const taskTitle = String(body.title || body.name || 'Untitled Task').trim();
+    const newTask = {
+      id: body.id || `task-${crypto.randomUUID()}`,
+      title: taskTitle,
+      projectName: String(body.projectName || body.project || 'General').trim(),
+      status: String(body.status || 'In Progress').trim(),
+      completed: Boolean(body.completed),
+      userId: String(body.userId || '').trim(),
+      userEmail: normalizeEmail(body.userEmail || body.email || ''),
+      assignee: String(body.assignee || body.userName || 'Team Member').trim(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    tasksStore.unshift(newTask);
+    saveDbToDisk();
+    broadcastLiveEvent({ entity: 'task', action: 'created', item: newTask });
+    return res.status(201).json(newTask);
+  });
+
+  app.put('/api/tasks/:id', (req, res) => {
+    const { id } = req.params;
+    const idx = tasksStore.findIndex((t) => String(t.id) === String(id));
+    if (idx === -1) {
+      return res.status(404).json({ error: 'Task not found.' });
+    }
+    const updated = {
+      ...tasksStore[idx],
+      ...(req.body || {}),
+      updatedAt: new Date().toISOString(),
+    };
+    tasksStore[idx] = updated;
+    saveDbToDisk();
+    broadcastLiveEvent({ entity: 'task', action: 'updated', item: updated });
+    return res.status(200).json(updated);
+  });
+
+  app.patch('/api/tasks/:id/status', (req, res) => {
+    const { id } = req.params;
+    const idx = tasksStore.findIndex((t) => String(t.id) === String(id));
+    if (idx === -1) {
+      return res.status(404).json({ error: 'Task not found.' });
+    }
+    const nextStatus = String(req.body?.status || 'In Progress').trim();
+    const updated = {
+      ...tasksStore[idx],
+      status: nextStatus,
+      completed: ['completed', 'done', 'shipped'].includes(nextStatus.toLowerCase()),
+      updatedAt: new Date().toISOString(),
+    };
+    tasksStore[idx] = updated;
+    saveDbToDisk();
+    broadcastLiveEvent({ entity: 'task', action: 'status-updated', item: updated });
+    return res.status(200).json(updated);
+  });
+
+  // Admin-only task deletion
+  app.delete('/api/tasks/:id', (req, res) => {
+    if (!isAdminRequest(req)) {
+      return res.status(403).json({
+        error: 'Only administrators can delete tasks.',
+      });
+    }
+
+    const { id } = req.params;
+    const idx = tasksStore.findIndex((t) => String(t.id) === String(id));
+    if (idx === -1) {
+      return res.status(404).json({ error: 'Task not found.' });
+    }
+    const removedTask = tasksStore[idx];
+    tasksStore.splice(idx, 1);
+    saveDbToDisk();
+    broadcastLiveEvent({ entity: 'task', action: 'deleted', id, item: removedTask });
+    return res.status(200).json({ ok: true, id });
+  });
+
+  app.use('/api', apiNotFound);
+
+  if (fs.existsSync(distDir)) {
+    app.use(express.static(distDir));
+
+    app.get('/{*splat}', (req, res, next) => {
+      if (req.path.startsWith('/api') || req.path === '/health') {
+        return next();
+      }
+      return res.sendFile(path.join(distDir, 'index.html'));
+>>>>>>> 0a967758ad2528a0d055d75b6fc01be502aa1579
     });
   }
 });
 
+<<<<<<< HEAD
 app.post('/api/auth/refresh', async (req, res) => {
   try {
     const refreshToken = String(req.body?.refreshToken || '').trim();
@@ -688,6 +980,9 @@ app.use((err, _req, res, _next) => {
 });
 
 export function createApp() {
+=======
+  app.use(jsonError, errorHandler);
+>>>>>>> 0a967758ad2528a0d055d75b6fc01be502aa1579
   return app;
 }
 

@@ -230,6 +230,10 @@ export function AppProvider({ children }) {
 
   // Real-time Server-Sent Events (SSE) subscription
   useEffect(() => {
+    if (typeof EventSource === "undefined") {
+      return undefined;
+    }
+
     const params = new URLSearchParams();
     if (user?.email) params.set("email", String(user.email).trim().toLowerCase());
     if (user?.name) params.set("name", String(user.name).trim());
@@ -288,7 +292,7 @@ export function AppProvider({ children }) {
     return () => {
       eventSource.removeEventListener("live-update", handleLiveUpdate);
       eventSource.removeEventListener("online-users", handleOnlineUsersUpdate);
-      eventSource.close();
+      eventSource?.close();
     };
   }, [
     user?.email,
