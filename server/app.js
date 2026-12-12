@@ -7,6 +7,9 @@ import cors from 'cors';
 import projectRoutes from './routes/projectRoutes.js';
 import taskRoutes from './routes/taskRoutes.js';
 import { jsonError } from './management.js';
+import { requestLogger, apiNotFound, errorHandler } from './middleware/http.js';
+import { aiRateLimit } from './middleware/aiRateLimit.js';
+import { validateAssist, createAssist } from './controllers/aiController.js';
 
 
 const __filename = fileURLToPath(import.meta.url);
@@ -369,8 +372,9 @@ async function verifyGoogleCredential(credential) {
   };
 }
 
-export function createApp(clientUrl) {
+export function createApp(clientUrl, aiOptions = {}) {
   const app = express();
+  app.use(requestLogger);
 
   const allowedOrigins = Array.isArray(clientUrl)
     ? clientUrl.filter(Boolean)
@@ -396,6 +400,8 @@ export function createApp(clientUrl) {
     next();
   });
 
+  app.post('/api/ai/assist', aiRateLimit(), validateAssist, createAssist(aiOptions));
+
   app.get('/health', (req, res) => {
     res.status(200).json({ status: 'ok' });
   });
@@ -405,8 +411,6 @@ export function createApp(clientUrl) {
   app.use('/api/projects', projectRoutes);
 
   app.use('/api/tasks', taskRoutes);
-
-  app.use(['/api/projects', '/api/tasks'], jsonError);
 
   // 1. Send 6-digit email verification code
   app.post('/api/auth/send-otp', async (req, res) => {
@@ -429,7 +433,7 @@ export function createApp(clientUrl) {
     const isProd = process.env.NODE_ENV === 'production';
 
     if (!smtpResult.sent && !isProd) {
-      console.log(`[WorkPulse OTP] ${email} -> ${code} (${smtpResult.reason})`);
+      console.warn(JSON.stringify({ event: 'otp_delivery_unavailable' }));
     }
 
     return res.status(200).json({
@@ -875,6 +879,8 @@ export function createApp(clientUrl) {
     return res.status(200).json({ ok: true, id });
   });
 
+  app.use('/api', apiNotFound);
+
   if (fs.existsSync(distDir)) {
     app.use(express.static(distDir));
 
@@ -886,6 +892,7 @@ export function createApp(clientUrl) {
     });
   }
 
+  app.use(jsonError, errorHandler);
   return app;
 }
 
