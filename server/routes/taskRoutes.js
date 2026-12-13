@@ -8,6 +8,7 @@ import {
 
 import {
   listTasks,
+  getTask,
   saveTask,
   deleteTask
 } from '../controllers/taskController.js';
@@ -42,6 +43,7 @@ const check = validate({
 }, ['title']);
 
 router.get('/', listTasks);
+router.get('/:id', getTask);
 
 router.post('/', check, saveTask);
 

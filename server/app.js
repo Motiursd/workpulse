@@ -11,6 +11,7 @@ import { query } from './db.js';
 import { ensureWorkpulseSchema } from './workpulse-db.js';
 import projectRoutes from './routes/projectRoutes.js';
 import taskRoutes from './routes/taskRoutes.js';
+import teamRoutes from './routes/teamRoutes.js';
 import { jsonError } from './management.js';
 import { requestLogger, apiNotFound, errorHandler } from './middleware/http.js';
 import { aiRateLimit } from './middleware/aiRateLimit.js';
@@ -312,6 +313,7 @@ app.use(
 
 app.locals.projects = new Map();
 app.locals.tasks = new Map();
+app.locals.team = new Map();
 
 app.get('/health', async (_req, res) => {
   try {
@@ -741,6 +743,7 @@ app.get('/api/auth/me', (req, res) => {
 
 app.use('/api/projects', projectRoutes);
 app.use('/api/tasks', taskRoutes);
+app.use('/api/team', teamRoutes);
 app.post('/api/ai/assist', aiRateLimit(), validateAssist, createAssist());
 
 app.use('/api', apiNotFound);

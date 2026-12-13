@@ -1,14 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { ok, fail } from '../management.js';
+import { sendList } from '../listQuery.js';
 
 export function listProjects(req, res) {
-  const { projects } = req.app.locals;
+  return sendList(req, res, [...req.app.locals.projects.values()], {
+    message: 'Projects fetched',
+    search: ['name', 'category', 'lead', 'description'],
+    filters: ['status', 'category', 'lead'],
+    sort: ['name', 'category', 'lead', 'status', 'progress', 'deadline', 'updatedAt']
+  });
+}
 
-  return ok(
-    res,
-    'Projects fetched',
-    [...projects.values()]
-  );
+export function getProject(req, res) {
+  const project = req.app.locals.projects.get(req.params.id);
+  if (!project) return fail(res, 404, 'Project not found');
+  return ok(res, 'Project fetched', project);
 }
 
 export function saveProject(req, res) {
