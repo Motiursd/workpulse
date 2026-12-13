@@ -8,6 +8,7 @@ import {
 
 import {
   listProjects,
+  getProject,
   saveProject,
   deleteProject
 } from '../controllers/projectController.js';
@@ -35,6 +36,7 @@ const check = validate({
 }, ['name']);
 
 router.get('/', listProjects);
+router.get('/:id', getProject);
 
 router.post('/', check, saveProject);
 
