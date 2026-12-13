@@ -1,22 +1,28 @@
 # WorkPulse
 
-WorkPulse is a collaborative project and task management web application built with React, featuring role-based access control (RBAC), drag-and-drop Kanban workflows, real-time filtering and analytics, theme customization, and a modular service layer designed for clean backend integration.
+WorkPulse is a responsive team collaboration and project management web application built with a modern frontend, a Node.js/Express backend (`server/index.js` / `server/app.js`), and a relational MySQL database. It helps teams manage projects, organize tasks, track deadlines, monitor progress, and use optional AI assistance with rate limiting and request logging.
 
-## Key Features
+## Live Deployment
 
-- **Architecture & State Management:** Modular React Context providers (`AuthContext`, `AppContext`, `ToastContext`, `ThemeContext`) paired with a decoupled API service layer (`apiClient`, `authService`, `projectService`, `taskService`).
-- **Role-Based Access Control (RBAC):** Centralized permission rules (`permissions.js`) and route guards (`ProtectedRoute`) to protect privileged actions and views.
-- **Interactive Kanban Board:** Three-column task workflow (`To Do`, `In Progress`, `Done`) supporting HTML5 drag-and-drop status transitions and instant toast feedback.
-- **Search, Filtering, Sorting & Analytics:** Real-time task search, status and priority filters, sorting helpers (`taskFilters.js`), and live KPI summary cards (`AnalyticsSummary`).
-- **UX States & Resilience:** Skeleton loaders (`SkeletonLoader`), contextual empty states (`EmptyState`), form input validation (`validators.js`), confirmation dialogs (`ConfirmDialog`), and a top-level `ErrorBoundary`.
-- **Light & Dark Theme + Responsive Layout:** Persistent theme switching (`localStorage` + `data-theme`) and responsive styling across desktop and mobile viewports.
+- **Application & Frontend URL:** https://workpulse-production-f9de1d0e.up.railway.app
+- **Login Page:** https://workpulse-production-f9de1d0e.up.railway.app/login
+- **Health Check Endpoint:** https://workpulse-production-f9de1d0e.up.railway.app/health (`{"status":"ok"}`)
+- **Hosting Infrastructure:** Railway (`workpulse` Node.js service + `MySQL` database service, running on port `5000`)
 
-## Project Structure (Overview)
+## Tech Stack
+
+- **Frontend:** HTML5, CSS3, JavaScript, React (responsive UI views, authentication & workspace flows)
+- **Backend:** Node.js, Express (`server/` modular structure with `routes`, `controllers`, `middleware`, and `services`)
+- **Database:** MySQL (schema documented in `docs/DATABASE_SCHEMA.md`)
+- **Testing:** Automated backend & UI test suites (`server/ai.test.js`, `server/health.test.js`, `server/management.test.js`, and `tests/`)
+
+## Project Structure
 
 ```text
-src/
-├── components/     # KanbanBoard, AnalyticsSummary, TaskFilterBar, SkeletonLoader, EmptyState, ConfirmDialog, ErrorBoundary
-├── context/        # AuthContext, AppContext, ToastContext, ThemeContext
-├── pages/          # Application views and dashboard layouts
-├── services/       # API client and domain services (auth, projects, tasks)
-└── utils/          # RBAC permissions, task filtering/sorting, and form validators
+workpulse/
+├── docs/                  # Database schema, SRS, UML/ER diagrams, API docs
+├── server/                # Express app, routes, controllers, middleware, services & tests
+├── src/                   # Frontend application source code
+├── tests/                 # Test files
+├── .env.example           # Environment variable template
+└── README.md              # Project overview & setup guide
