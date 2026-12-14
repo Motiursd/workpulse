@@ -5,13 +5,7 @@ import { createApp } from './app.js';
 
 // The current createApp returns the same Express instance in this test process.
 // Give each test a fresh set of in-memory records, without touching the database.
-function client() {
-  const app = createApp();
-  app.locals.projects = new Map();
-  app.locals.tasks = new Map();
-  app.locals.team = new Map();
-  return request(app);
-}
+const client = () => request(createApp());
 
 const P = '/api/projects';
 const T = '/api/tasks';

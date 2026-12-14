@@ -4,13 +4,19 @@ import request from 'supertest';
 import { createApp } from './app.js';
 
 const origin = 'http://localhost:5173';
-const app = createApp(origin);
+
+const app = createApp(origin, {
+  healthQuery: async () => ({ rows: [{}] })
+});
 
 test('GET /health returns 200 and JSON', async () => {
   await request(app)
     .get('/health')
     .expect('Content-Type', /json/)
-    .expect(200, { status: 'ok' });
+    .expect(200, {
+      status: 'ok',
+      database: 'connected'
+    });
 });
 
 test('the frontend origin can read the response', async () => {
@@ -25,5 +31,8 @@ test('other origins receive no CORS permission', async () => {
     .get('/health')
     .set('Origin', 'http://localhost:9000');
 
-  assert.equal(res.headers['access-control-allow-origin'], undefined);
+  assert.equal(
+    res.headers['access-control-allow-origin'],
+    undefined
+  );
 });
