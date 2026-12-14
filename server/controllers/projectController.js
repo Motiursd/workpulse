@@ -3,7 +3,7 @@ import { ok, fail } from '../management.js';
 import { sendList } from '../listQuery.js';
 
 export function listProjects(req, res) {
-  return sendList(req, res, [...req.app.locals.projects.values()], {
+  return sendList(req, res, [...req.workspace.projects.values()], {
     message: 'Projects fetched',
     search: ['name', 'category', 'lead', 'description'],
     filters: ['status', 'category', 'lead'],
@@ -12,13 +12,13 @@ export function listProjects(req, res) {
 }
 
 export function getProject(req, res) {
-  const project = req.app.locals.projects.get(req.params.id);
+  const project = req.workspace.projects.get(req.params.id);
   if (!project) return fail(res, 404, 'Project not found');
   return ok(res, 'Project fetched', project);
 }
 
 export function saveProject(req, res) {
-  const { projects } = req.app.locals;
+  const { projects } = req.workspace;
 
   const id = req.params.id;
   const current = projects.get(id);
@@ -54,7 +54,7 @@ export function saveProject(req, res) {
 }
 
 export function deleteProject(req, res) {
-  const { projects, tasks } = req.app.locals;
+  const { projects, tasks } = req.workspace;
 
   const { id } = req.params;
 

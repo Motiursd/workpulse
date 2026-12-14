@@ -10,7 +10,7 @@ function withProject(task, projects) {
 }
 
 export function listTasks(req, res) {
-  const { tasks, projects } = req.app.locals;
+  const { tasks, projects } = req.workspace;
   const data = [...tasks.values()].map(task => withProject(task, projects));
   return sendList(req, res, data, {
     message: 'Tasks fetched',
@@ -21,14 +21,14 @@ export function listTasks(req, res) {
 }
 
 export function getTask(req, res) {
-  const { tasks, projects } = req.app.locals;
+  const { tasks, projects } = req.workspace;
   const task = tasks.get(req.params.id);
   if (!task) return fail(res, 404, 'Task not found');
   return ok(res, 'Task fetched', withProject(task, projects));
 }
 
 export function saveTask(req, res) {
-  const { tasks, projects } = req.app.locals;
+  const { tasks, projects } = req.workspace;
 
   const { id } = req.params;
   const current = tasks.get(id);
@@ -107,7 +107,7 @@ export function saveTask(req, res) {
 export function deleteTask(req, res) {
   const { id } = req.params;
 
-  if (!req.app.locals.tasks.delete(id)) {
+  if (!req.workspace.tasks.delete(id)) {
     return fail(res, 404, 'Task not found');
   }
 

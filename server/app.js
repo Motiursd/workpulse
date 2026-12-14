@@ -16,6 +16,13 @@ import { jsonError } from './management.js';
 import { requestLogger, apiNotFound, errorHandler } from './middleware/http.js';
 import { aiRateLimit } from './middleware/aiRateLimit.js';
 import { validateAssist, createAssist } from './controllers/aiController.js';
+import {
+  demo,
+  protectAuth,
+  protectWorkspace,
+  sendCode,
+  loadWorkspace
+} from '../ops/demo.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -134,8 +141,11 @@ function formatNameFromEmail(email) {
 }
 
 function generateSixDigitOtp() {
-  return String(Math.floor(100000 + Math.random() * 900000));
+  return String(
+    crypto.randomInt(100000, 1000000)
+  );
 }
+
 
 async function trySendEmailViaSmtp({ to, code, purpose }) {
   const host = process.env.SMTP_HOST;
@@ -331,7 +341,7 @@ app.get('/health', async (_req, res) => {
   } catch (err) {
     return res
       .status(500)
-      .json({ status: 'error', error: err?.message || 'DB error' });
+      .json({ status: 'error', error: 'DB error' });
   }
 });
 
@@ -342,10 +352,12 @@ app.get('/api/health', async (_req, res) => {
   } catch (err) {
     return res
       .status(500)
-      .json({ status: 'error', error: err?.message || 'DB error' });
+      .json({ status: 'error', error: 'DB error' });
   }
 });
 
+
+protectAuth(app, otpStore);
 app.post('/api/auth/send-otp', async (req, res) => {
   try {
     await ensureWorkpulseSchema();
@@ -398,7 +410,15 @@ app.post('/api/auth/send-otp', async (req, res) => {
     const code = generateSixDigitOtp();
     const expiresAt = Date.now() + OTP_TTL_MS;
 
-    const smtpResult = await trySendEmailViaSmtp({ to: email, code, purpose });
+    const smtpResult =
+  demo && process.env.RESEND_API_KEY
+    ? await sendCode(email, code)
+    : await trySendEmailViaSmtp({
+        to: email,
+        code,
+        purpose
+      });
+      //'Email delivery unavailable. Check the configured mail service.'
     if (!smtpResult.sent) {
       return res.status(503).json({
         error:
@@ -465,11 +485,24 @@ app.post('/api/auth/verify-otp', async (req, res) => {
       });
     }
 
-    otpStore.set(email, {
-      ...record,
-      verified: true,
-      verifiedAt: Date.now(),
-    });
+   const proof = crypto.randomUUID();
+
+if (demo) {
+  res.cookie('wp_proof', proof, {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'strict',
+    path: '/api/auth',
+    maxAge: 300000
+  });
+}
+
+otpStore.set(email, {
+  ...record,
+  proof,
+  verified: true,
+  verifiedAt: Date.now(),
+});
 
     return res.json({
       ok: true,
@@ -742,6 +775,16 @@ app.post('/api/auth/logout', async (req, res) => {
 });
 
 app.use('/api', attachUser);
+app.use(
+  [
+    '/api/projects',
+    '/api/tasks',
+    '/api/team',
+    '/api/ai',
+    '/api/auth/me'
+  ],
+  protectWorkspace
+);
 
 app.get('/api/auth/me', (req, res) => {
   if (!req.user) {
@@ -749,6 +792,14 @@ app.get('/api/auth/me', (req, res) => {
   }
   return res.json({ ok: true, user: req.user });
 });
+app.use(
+  [
+    '/api/projects',
+    '/api/tasks',
+    '/api/team'
+  ],
+  loadWorkspace
+);
 
 app.use('/api/projects', projectRoutes);
 app.use('/api/tasks', taskRoutes);

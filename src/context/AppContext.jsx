@@ -9,7 +9,7 @@ import React, {
 } from "react";
 import { useAuth } from "./AuthContext";
 import { useToast } from "./ToastContext";
-
+import LiveProvider from "./LiveProvider";
 const AppContext = createContext(null);
 
 const API_BASE = import.meta.env.VITE_API_URL || "";
@@ -43,6 +43,24 @@ function formatActionLabel(entity, action, item) {
 }
 
 export function AppProvider({ children }) {
+  if (
+    import.meta.env.VITE_LIVE_WORKSPACE === "true"
+  ) {
+    return (
+      <LiveProvider context={AppContext}>
+        {children}
+      </LiveProvider>
+    );
+  }
+
+  return (
+    <DefaultProvider>
+      {children}
+    </DefaultProvider>
+  );
+}
+
+function DefaultProvider({ children }) {
   const auth = useAuth();
   const toast = useToast();
   const user = auth?.user;

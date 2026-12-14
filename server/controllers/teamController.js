@@ -3,7 +3,7 @@ import { ok, fail } from '../management.js';
 import { sendList } from '../listQuery.js';
 
 export function listMembers(req, res) {
-  return sendList(req, res, [...req.app.locals.team.values()], {
+  return sendList(req, res, [...req.workspace.team.values()], {
     message: 'Team fetched',
     search: ['name', 'email', 'role', 'department'],
     filters: ['status', 'role', 'department'],
@@ -12,13 +12,13 @@ export function listMembers(req, res) {
 }
 
 export function getMember(req, res) {
-  const member = req.app.locals.team.get(req.params.id);
+  const member = req.workspace.team.get(req.params.id);
   if (!member) return fail(res, 404, 'Team member not found');
   return ok(res, 'Team member fetched', member);
 }
 
 export function saveMember(req, res) {
-  const { team } = req.app.locals;
+  const { team } = req.workspace;
   const { id } = req.params;
   const current = team.get(id);
   if (id && !current) return fail(res, 404, 'Team member not found');
@@ -49,7 +49,7 @@ export function saveMember(req, res) {
 
 export function deleteMember(req, res) {
   const { id } = req.params;
-  if (!req.app.locals.team.delete(id)) {
+  if (!req.workspace.team.delete(id)) {
     return fail(res, 404, 'Team member not found');
   }
   return ok(res, 'Team member deleted', { id });

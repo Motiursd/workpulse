@@ -1,6 +1,22 @@
 import { validatePayload } from '../src/services/serverSupport.js';
 
-export function ok(res, message, data, status = 200) {
+export async function ok(
+  res,
+  message,
+  data,
+  status = 200
+) {
+  if (
+    res.locals.saveWorkspace &&
+    !(await res.locals.saveWorkspace())
+  ) {
+    return fail(
+      res,
+      409,
+      'Workspace changed. Refresh and try again.'
+    );
+  }
+
   return res.status(status).json({
     success: true,
     message,
