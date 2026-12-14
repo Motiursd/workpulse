@@ -24,6 +24,8 @@ jest.mock("../src/services/authService", () => ({
   authService: {
     getCurrentUser: jest.fn(() => null),
     login: jest.fn(),
+    requestSignInCode: jest.fn(),
+verifySignInCode: jest.fn(),
     register: jest.fn(),
     logout: jest.fn(),
   },
@@ -64,39 +66,75 @@ describe("Login & Register form validation ([FE-06])", () => {
     ).toBeInTheDocument();
   });
 
-  test("toggles password visibility and submits valid Login credentials", async () => {
-    authService.login.mockResolvedValue({
-      user: {
-        name: "Motiur Rahman",
-        email: "motiur@workpulse.dev",
-        role: "MEMBER",
-      },
-    });
-
-    renderWithProviders(<Login />);
-
-    const passwordInput = screen.getByLabelText(/^password$/i);
-    expect(passwordInput).toHaveAttribute("type", "password");
-
-    fireEvent.click(screen.getByRole("button", { name: /show password/i }));
-    expect(passwordInput).toHaveAttribute("type", "text");
-
-    fireEvent.change(screen.getByLabelText(/email address/i), {
-      target: { value: "motiur@workpulse.dev" },
-    });
-    fireEvent.change(passwordInput, { target: { value: "secret123" } });
-
-    fireEvent.click(screen.getByRole("button", { name: /sign in/i }));
-
-    await waitFor(() => {
-      expect(authService.login).toHaveBeenCalledWith(
-        expect.objectContaining({
-          email: "motiur@workpulse.dev",
-          password: "secret123",
-        })
-      );
-    });
+  test("toggles password visibility, requests a code and shows a verification error", async () => {
+  authService.requestSignInCode.mockResolvedValue({
+    message: "Code sent"
   });
+
+  authService.verifySignInCode.mockResolvedValue({
+    ok: false,
+    error: "Invalid test code"
+  });
+
+  renderWithProviders(<Login />);
+
+  const passwordInput = screen.getByLabelText(/^password$/i);
+
+  expect(passwordInput).toHaveAttribute("type", "password");
+
+  fireEvent.click(
+    screen.getByRole("button", { name: /show password/i })
+  );
+
+  expect(passwordInput).toHaveAttribute("type", "text");
+
+  fireEvent.change(
+    screen.getByLabelText(/email address/i),
+    {
+      target: { value: "motiur@workpulse.dev" },
+    }
+  );
+
+  fireEvent.change(passwordInput, {
+    target: { value: "secret123" }
+  });
+
+  fireEvent.click(
+    screen.getByRole("button", { name: /sign in/i })
+  );
+
+  const input = await screen.findByLabelText(
+    /6-digit verification code/i
+  );
+
+  expect(authService.requestSignInCode).toHaveBeenCalledWith({
+    email: "motiur@workpulse.dev",
+    password: "secret123",
+  });
+
+  expect(authService.verifySignInCode).not.toHaveBeenCalled();
+
+  fireEvent.change(input, {
+    target: { value: "123456" }
+  });
+
+  fireEvent.click(
+    screen.getByRole("button", { name: /verify code/i })
+  );
+
+  expect(
+    await screen.findByText("Invalid test code")
+  ).toBeInTheDocument();
+
+  expect(authService.verifySignInCode).toHaveBeenCalledWith(
+    expect.objectContaining({
+      code: "123456",
+      email: "motiur@workpulse.dev"
+    })
+  );
+});
+
+   
 
   test("validates password mismatch and submits valid Register form", async () => {
     authService.register.mockResolvedValue({

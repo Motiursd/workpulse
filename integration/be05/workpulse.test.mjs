@@ -22,7 +22,12 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  api = request(createApp(origin, { env: {} }));
+  api = request(
+  createApp(origin, {
+    env: {},
+    healthQuery: async () => ({ rows: [{}] })
+  })
+);
   const values = new Map();
   Object.defineProperty(globalThis, 'localStorage', {
     configurable: true,
@@ -48,7 +53,11 @@ afterAll(async () => {
 
 test('health is JSON and permits the configured frontend origin', async () => {
   const res = await api.get('/health').set('Origin', origin).expect(200);
-  expect(res.body).toEqual({ status: 'ok' });
+  expect(res.body).toEqual({
+  status: 'ok',
+  database: 'connected'
+});
+
   expect(res.headers['access-control-allow-origin']).toBe(origin);
 });
 
@@ -99,7 +108,10 @@ test('AI returns a server fallback when disabled and rate limits request nine', 
 });
 
 test('React AI service reaches a running Express instance and displays its fallback', async () => {
-  const app = createApp(origin, { env: {} });
+  const app = createApp(origin, {
+  env: {},
+  healthQuery: async () => ({ rows: [{}] })
+});
   const server = app.listen(0, '127.0.0.1');
   try {
     await once(server, 'listening');
