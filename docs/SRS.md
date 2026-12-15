@@ -31,14 +31,14 @@ WorkPulse enables teams to register and authenticate users, create and track pro
 WorkPulse follows a three-tier client-server architecture:
 1. **Frontend Client:** Responsive React web application (`src/`) communicating over RESTful HTTP/JSON APIs.
 2. **Backend Server:** Node.js & Express REST API (`server/`) handling authentication, business logic, validation, rate limiting, and AI integration.
-3. **Database Layer:** Relational MySQL database (`workpulse_db`) storing `users`, `projects`, `tasks`, and `team_members`.
+3. **Database Layer:** PostgreSQL stores user accounts in the users table. The schema also defines projects, tasks, and team_members tables. In US-08 demo mode, project, task, and team records are persisted in the demo_workspace JSONB record with revision-based concurrency control.
 
 ### 2.2 User Classes and Characteristics
 - **Admin / Project Manager:** Creates and manages projects, assigns tasks, sets priorities and story points, and manages team member allocations.
 - **Team Member / User:** Registers an account, logs in, views assigned projects and tasks, updates task statuses (`todo`, `in_progress`, `done`), and monitors deadlines.
 
 ### 2.3 Operating Environment
-- **Production Hosting:** Railway (`workpulse` Node.js service + managed `MySQL` service on port `5000`)
+- **Deployment Infrastructure:** Railway hosts the existing production environment with a MySQL service. The US-08 staging environment targets PostgreSQL-backed persistence, an Express backend, and a React frontend served from the production build.
 - **Supported Browsers:** Modern desktop and mobile browsers (Chrome, Edge, Firefox, Safari)
 
 ---
