@@ -87,7 +87,7 @@ function scopeTasksResponse(req, res, next) {
 
 router.get('/', listTasks);
 router.get('/:id', getTask);
- f1f1d60983b3edbab74341d4b351084a96f5daa3
+
 
 router.get('/', requireAuth, scopeTasksResponse, listTasks);
 

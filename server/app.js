@@ -307,7 +307,7 @@ app.use(
         null,
         !origin || allowedOrigins.includes(origin)
       );
- f1f1d60983b3edbab74341d4b351084a96f5daa3
+
     },
     credentials: true,
   })

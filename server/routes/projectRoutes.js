@@ -79,7 +79,7 @@ function scopeProjectsResponse(req, res, next) {
 
 router.get('/', listProjects);
 router.get('/:id', getProject);
-f1f1d60983b3edbab74341d4b351084a96f5daa3
+
 
 router.get('/', requireAuth, scopeProjectsResponse, listProjects);
 
