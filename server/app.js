@@ -26,7 +26,7 @@ const JWT_SECRET =
 const JWT_REFRESH_SECRET =
   process.env.JWT_REFRESH_SECRET ||
   'dev_workpulse_refresh_secret_change_in_prod';
-const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
+const GOOGLE_CLIENT_ID = String(process.env.GOOGLE_CLIENT_ID || '').trim();
 const ADMIN_EMAILS = String(process.env.ADMIN_EMAILS || 'motiur0883@gmail.com')
   .split(',')
   .map((e) => e.trim().toLowerCase())
@@ -133,14 +133,14 @@ function generateSixDigitOtp() {
 }
 
 async function trySendEmailViaSmtp({ to, code, purpose }) {
-  const host = process.env.SMTP_HOST;
+  const host = String(process.env.SMTP_HOST || '').trim();
   const port = Number(process.env.SMTP_PORT || 587);
-  const user = process.env.SMTP_USER;
-  const pass = process.env.SMTP_PASS;
-  const from = process.env.SMTP_FROM || user;
+  const user = String(process.env.SMTP_USER || '').trim();
+  const pass = String(process.env.SMTP_PASS || '').trim();
+  const from = String(process.env.SMTP_FROM || user).trim();
 
   if (!host || !user || !pass || !from) {
-    return { sent: false };
+    return { sent: false, configured: false };
   }
 
   try {
@@ -164,10 +164,14 @@ async function trySendEmailViaSmtp({ to, code, purpose }) {
       html: `<p>Your 6-digit verification code is <strong>${code}</strong>. It expires in 5 minutes.</p>`,
     });
 
-    return { sent: true };
+    return { sent: true, configured: true };
   } catch (err) {
     console.warn('[WorkPulse SMTP] Failed to send email:', err?.message || err);
-    return { sent: false };
+    return {
+      sent: false,
+      configured: true,
+      reason: err?.message || 'SMTP delivery failed',
+    };
   }
 }
 
@@ -302,8 +306,11 @@ export function createApp(clientUrl, options = {}) {
             "'self'",
             'https://accounts.google.com',
             'https://oauth2.googleapis.com',
+            'https://workpulse-app-2026.onrender.com',
             'https://workpulse-backend.onrender.com',
             'https://workpulse-wq7q.onrender.com',
+            'http://localhost:5000',
+            'http://127.0.0.1:5000',
           ],
           fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
         },
@@ -313,12 +320,12 @@ export function createApp(clientUrl, options = {}) {
 
   const allowedOrigins = String(
     process.env.CORS_ORIGINS ||
-      'https://workpulse-wq7q.onrender.com,http://localhost:5173,http://localhost:5174,http://localhost:5175,http://127.0.0.1:5173'
+      'https://workpulse-app-2026.onrender.com,https://workpulse-wq7q.onrender.com,http://localhost:5173,http://localhost:5174,http://localhost:5175,http://127.0.0.1:5173'
   )
     .split(',')
     .map((o) => o.trim())
     .filter(Boolean);
-  if (clientUrl && !process.env.CORS_ORIGINS) {
+  if (clientUrl && !allowedOrigins.includes(clientUrl)) {
     allowedOrigins.push(clientUrl);
   }
 
@@ -358,6 +365,7 @@ export function createApp(clientUrl, options = {}) {
   });
 
   app.use('/api/auth', authLimiter);
+  app.use('/auth', authLimiter);
   app.use('/api', apiLimiter);
 
   app.locals.projects = new Map();
@@ -386,7 +394,7 @@ export function createApp(clientUrl, options = {}) {
     }
   });
 
-  app.post('/api/auth/send-otp', async (req, res) => {
+  async function handleSendOtp(req, res) {
     try {
       await ensureWorkpulseSchema();
 
@@ -440,9 +448,14 @@ export function createApp(clientUrl, options = {}) {
 
       const smtpResult = await trySendEmailViaSmtp({ to: email, code, purpose });
       if (!smtpResult.sent) {
-        return res.status(503).json({
-          error:
-            'Email service is not configured yet. Please set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, and SMTP_FROM in .env.',
+        if (!smtpResult.configured) {
+          return res.status(503).json({
+            error:
+              'Email service is not configured yet. Please set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, and SMTP_FROM in .env.',
+          });
+        }
+        return res.status(502).json({
+          error: `Could not deliver verification email (${smtpResult.reason}). Please check your Gmail App Password and SMTP settings.`,
         });
       }
 
@@ -466,9 +479,9 @@ export function createApp(clientUrl, options = {}) {
         .status(500)
         .json({ error: 'Failed to send verification code. Please try again.' });
     }
-  });
+  }
 
-  app.post('/api/auth/verify-otp', async (req, res) => {
+  async function handleVerifyOtp(req, res) {
     try {
       const email = normalizeEmail(req.body?.email);
       const code = String(req.body?.code || '').trim();
@@ -523,9 +536,9 @@ export function createApp(clientUrl, options = {}) {
         .status(500)
         .json({ error: 'Failed to verify code. Please try again.' });
     }
-  });
+  }
 
-  app.post('/api/auth/register', async (req, res) => {
+  async function handleRegister(req, res) {
     try {
       await ensureWorkpulseSchema();
 
@@ -565,7 +578,7 @@ export function createApp(clientUrl, options = {}) {
           Date.now() <= (otpRecord?.expiresAt || 0) + 15 * 60 * 1000
       );
 
-      if (!otpVerified && !req.body?.emailVerified) {
+      if (!otpVerified) {
         return res.status(400).json({
           error:
             'Please verify your email address with the 6-digit code before creating your account.',
@@ -591,9 +604,9 @@ export function createApp(clientUrl, options = {}) {
         .status(500)
         .json({ error: 'Registration failed. Please try again.' });
     }
-  });
+  }
 
-  app.post('/api/auth/login', async (req, res) => {
+  async function handleLogin(req, res) {
     try {
       await ensureWorkpulseSchema();
 
@@ -639,9 +652,9 @@ export function createApp(clientUrl, options = {}) {
       console.error('[POST /api/auth/login]', err);
       return res.status(500).json({ error: 'Login failed. Please try again.' });
     }
-  });
+  }
 
-  app.post('/api/auth/google', async (req, res) => {
+  async function handleGoogleAuth(req, res) {
     try {
       await ensureWorkpulseSchema();
 
@@ -720,9 +733,9 @@ export function createApp(clientUrl, options = {}) {
           'Google authentication failed. Please check Client ID and origin.',
       });
     }
-  });
+  }
 
-  app.post('/api/auth/refresh', async (req, res) => {
+  async function handleRefreshToken(req, res) {
     try {
       const refreshToken = String(req.body?.refreshToken || '').trim();
       if (!refreshToken) {
@@ -757,9 +770,9 @@ export function createApp(clientUrl, options = {}) {
       console.error('[POST /api/auth/refresh]', err);
       return res.status(500).json({ error: 'Could not refresh session.' });
     }
-  });
+  }
 
-  app.post('/api/auth/logout', async (req, res) => {
+  async function handleLogout(req, res) {
     try {
       const refreshToken = String(req.body?.refreshToken || '').trim();
       if (refreshToken) {
@@ -772,16 +785,41 @@ export function createApp(clientUrl, options = {}) {
       // Ignore errors on logout
     }
     return res.json({ ok: true });
-  });
+  }
 
-  app.use('/api', attachUser);
-
-  app.get('/api/auth/me', (req, res) => {
+  function handleGetMe(req, res) {
     if (!req.user) {
       return res.status(401).json({ error: 'Not authenticated' });
     }
     return res.json({ ok: true, user: req.user });
-  });
+  }
+
+  app.post('/api/auth/send-otp', handleSendOtp);
+  app.post('/auth/send-otp', handleSendOtp);
+
+  app.post('/api/auth/verify-otp', handleVerifyOtp);
+  app.post('/auth/verify-otp', handleVerifyOtp);
+
+  app.post('/api/auth/register', handleRegister);
+  app.post('/auth/register', handleRegister);
+
+  app.post('/api/auth/login', handleLogin);
+  app.post('/auth/login', handleLogin);
+
+  app.post('/api/auth/google', handleGoogleAuth);
+  app.post('/auth/google', handleGoogleAuth);
+
+  app.post('/api/auth/refresh', handleRefreshToken);
+  app.post('/auth/refresh', handleRefreshToken);
+
+  app.post('/api/auth/logout', handleLogout);
+  app.post('/auth/logout', handleLogout);
+
+  app.use('/api', attachUser);
+  app.use('/auth', attachUser);
+
+  app.get('/api/auth/me', handleGetMe);
+  app.get('/auth/me', handleGetMe);
 
   app.use('/api/projects', projectRoutes);
   app.use('/api/tasks', taskRoutes);
@@ -799,7 +837,11 @@ export function createApp(clientUrl, options = {}) {
     app.use(express.static(distDir));
 
     app.get('/{*splat}', (req, res, next) => {
-      if (req.path.startsWith('/api') || req.path === '/health') {
+      if (
+        req.path.startsWith('/api') ||
+        req.path.startsWith('/auth') ||
+        req.path === '/health'
+      ) {
         return next();
       }
       return res.sendFile(path.join(distDir, 'index.html'));
