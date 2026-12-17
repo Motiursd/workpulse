@@ -302,6 +302,8 @@ export function createApp(clientUrl, options = {}) {
             "'self'",
             'https://accounts.google.com',
             'https://oauth2.googleapis.com',
+            'https://workpulse-backend.onrender.com',
+            'https://workpulse-wq7q.onrender.com',
           ],
           fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
         },
