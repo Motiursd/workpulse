@@ -21,8 +21,6 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const distDir = path.resolve(__dirname, '..', 'dist');
 
-//const app = express();
-
 const JWT_SECRET =
   process.env.JWT_SECRET || 'dev_workpulse_jwt_secret_change_in_prod';
 const JWT_REFRESH_SECRET =
@@ -38,7 +36,6 @@ const googleClient = new OAuth2Client(GOOGLE_CLIENT_ID || undefined);
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const OTP_TTL_MS = 5 * 60 * 1000;
-//const otpStore = new Map();
 
 function normalizeEmail(email) {
   return String(email || '').trim().toLowerCase();
@@ -272,535 +269,554 @@ export function createApp(clientUrl, options = {}) {
 
   const { healthQuery = query, ...aiOptions } = options;
 
-app.set('trust proxy', 1);
-app.use(requestLogger);
+  app.set('trust proxy', 1);
+  app.use(requestLogger);
 
-app.use(
-  helmet({
-    crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
-  })
-);
+  app.use(
+    helmet({
+      crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: [
+            "'self'",
+            "'unsafe-inline'",
+            'https://accounts.google.com',
+            'https://apis.google.com',
+          ],
+          scriptSrcElem: [
+            "'self'",
+            "'unsafe-inline'",
+            'https://accounts.google.com',
+            'https://apis.google.com',
+          ],
+          styleSrc: [
+            "'self'",
+            "'unsafe-inline'",
+            'https://accounts.google.com',
+            'https://fonts.googleapis.com',
+          ],
+          imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+          frameSrc: ["'self'", 'https://accounts.google.com'],
+          connectSrc: [
+            "'self'",
+            'https://accounts.google.com',
+            'https://oauth2.googleapis.com',
+          ],
+          fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
+        },
+      },
+    })
+  );
 
-const allowedOrigins = String(
-  process.env.CORS_ORIGINS ||
-    'https://workpulse-wq7q.onrender.com,http://localhost:5173,http://localhost:5174,http://localhost:5175,http://127.0.0.1:5173'
-)
-  .split(',')
-  .map((o) => o.trim())
-  .filter(Boolean);
-if (clientUrl && !process.env.CORS_ORIGINS) {
-  allowedOrigins.push(clientUrl);
-}
+  const allowedOrigins = String(
+    process.env.CORS_ORIGINS ||
+      'https://workpulse-wq7q.onrender.com,http://localhost:5173,http://localhost:5174,http://localhost:5175,http://127.0.0.1:5173'
+  )
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  if (clientUrl && !process.env.CORS_ORIGINS) {
+    allowedOrigins.push(clientUrl);
+  }
 
-app.use(
-  cors({
-    origin(origin, callback) {
+  app.use(
+    cors({
+      origin(origin, callback) {
+        if (!origin || allowedOrigins.includes(origin)) {
+          return callback(null, true);
+        }
+        const err = new Error(`Origin ${origin} is not allowed by CORS policy.`);
+        err.status = 403;
+        return callback(err);
+      },
+      credentials: true,
+    })
+  );
 
-      if (!origin || allowedOrigins.includes(origin)) {
-        return callback(null, true);
+  app.use(express.json({ limit: '1mb' }));
+  app.use(express.urlencoded({ extended: true }));
+
+  const authLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 60,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+      error: 'Too many authentication attempts. Please try again after 15 minutes.',
+    },
+  });
+
+  const apiLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 120,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Too many requests. Please slow down and try again.' },
+  });
+
+  app.use('/api/auth', authLimiter);
+  app.use('/api', apiLimiter);
+
+  app.locals.projects = new Map();
+  app.locals.tasks = new Map();
+  app.locals.team = new Map();
+
+  app.get('/health', async (_req, res) => {
+    try {
+      await healthQuery('SELECT 1');
+      return res.json({ status: 'ok', database: 'connected' });
+    } catch (err) {
+      return res
+        .status(500)
+        .json({ status: 'error', error: err?.message || 'DB error' });
+    }
+  });
+
+  app.get('/api/health', async (_req, res) => {
+    try {
+      await healthQuery('SELECT 1');
+      return res.json({ status: 'ok', database: 'connected' });
+    } catch (err) {
+      return res
+        .status(500)
+        .json({ status: 'error', error: err?.message || 'DB error' });
+    }
+  });
+
+  app.post('/api/auth/send-otp', async (req, res) => {
+    try {
+      await ensureWorkpulseSchema();
+
+      const email = normalizeEmail(req.body?.email);
+      const password = String(req.body?.password || '');
+      const purpose = req.body?.purpose === 'signin' ? 'signin' : 'register';
+
+      if (!email || !EMAIL_REGEX.test(email)) {
+        return res
+          .status(400)
+          .json({ error: 'Please enter a valid email address.' });
       }
-      const err = new Error(`Origin ${origin} is not allowed by CORS policy.`);
-      err.status = 403;
-      return callback(err);
 
-      return callback(
-        null,
-        !origin || allowedOrigins.includes(origin)
+      const existingUser = await findUserByEmail(email);
+
+      if (purpose === 'signin') {
+        if (!existingUser) {
+          return res.status(404).json({
+            error:
+              'This email is not registered yet. Please create an account first or sign in with Google.',
+          });
+        }
+
+        if (existingUser.provider === 'google' && !existingUser.password_hash) {
+          return res.status(400).json({
+            error:
+              'This account uses Google Sign-In. Please click "Sign in with Google".',
+          });
+        }
+
+        if (password) {
+          if (password.length < 6) {
+            return res
+              .status(400)
+              .json({ error: 'Password must be at least 6 characters long.' });
+          }
+          if (!verifyPassword(password, existingUser.password_hash)) {
+            return res
+              .status(401)
+              .json({ error: 'Invalid email or password. Please try again.' });
+          }
+        }
+      } else if (purpose === 'register' && existingUser) {
+        return res.status(409).json({
+          error: 'An account with this email already exists. Please sign in.',
+        });
+      }
+
+      const code = generateSixDigitOtp();
+      const expiresAt = Date.now() + OTP_TTL_MS;
+
+      const smtpResult = await trySendEmailViaSmtp({ to: email, code, purpose });
+      if (!smtpResult.sent) {
+        return res.status(503).json({
+          error:
+            'Email service is not configured yet. Please set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, and SMTP_FROM in .env.',
+        });
+      }
+
+      otpStore.set(email, {
+        code,
+        purpose,
+        expiresAt,
+        verified: false,
+      });
+
+      return res.json({
+        ok: true,
+        email,
+        expiresInSeconds: 300,
+        emailSent: true,
+        message: `6-digit verification code sent to ${email}. Check your inbox or spam folder.`,
+      });
+    } catch (err) {
+      console.error('[POST /api/auth/send-otp]', err);
+      return res
+        .status(500)
+        .json({ error: 'Failed to send verification code. Please try again.' });
+    }
+  });
+
+  app.post('/api/auth/verify-otp', async (req, res) => {
+    try {
+      const email = normalizeEmail(req.body?.email);
+      const code = String(req.body?.code || '').trim();
+
+      if (!email || !EMAIL_REGEX.test(email)) {
+        return res
+          .status(400)
+          .json({ error: 'Please enter a valid email address.' });
+      }
+
+      if (!/^\d{6}$/.test(code)) {
+        return res
+          .status(400)
+          .json({ error: 'Please enter the 6-digit verification code.' });
+      }
+
+      const record = otpStore.get(email);
+      if (!record || !record.code) {
+        return res.status(400).json({
+          error: 'No verification code found. Please request a new code.',
+        });
+      }
+
+      if (Date.now() > record.expiresAt) {
+        otpStore.delete(email);
+        return res.status(400).json({
+          error: 'Verification code expired. Please request a new code.',
+        });
+      }
+
+      if (record.code !== code) {
+        return res.status(400).json({
+          error: 'Invalid 6-digit verification code. Please check and try again.',
+        });
+      }
+
+      otpStore.set(email, {
+        ...record,
+        verified: true,
+        verifiedAt: Date.now(),
+      });
+
+      return res.json({
+        ok: true,
+        email,
+        emailVerified: true,
+        message: 'Email ownership verified successfully.',
+      });
+    } catch (err) {
+      console.error('[POST /api/auth/verify-otp]', err);
+      return res
+        .status(500)
+        .json({ error: 'Failed to verify code. Please try again.' });
+    }
+  });
+
+  app.post('/api/auth/register', async (req, res) => {
+    try {
+      await ensureWorkpulseSchema();
+
+      const name = String(req.body?.name || '').trim();
+      const email = normalizeEmail(req.body?.email);
+      const password = String(req.body?.password || '');
+      const role = resolveRole(email, 'member');
+
+      if (!name || !email || !password) {
+        return res
+          .status(400)
+          .json({ error: 'Name, email, and password are required.' });
+      }
+
+      if (!EMAIL_REGEX.test(email)) {
+        return res
+          .status(400)
+          .json({ error: 'Please enter a valid email address.' });
+      }
+
+      if (password.length < 6) {
+        return res
+          .status(400)
+          .json({ error: 'Password must be at least 6 characters long.' });
+      }
+
+      const existing = await findUserByEmail(email);
+      if (existing) {
+        return res.status(409).json({
+          error: 'An account with this email already exists. Please sign in.',
+        });
+      }
+
+      const otpRecord = otpStore.get(email);
+      const otpVerified = Boolean(
+        otpRecord?.verified &&
+          Date.now() <= (otpRecord?.expiresAt || 0) + 15 * 60 * 1000
       );
 
-    },
-    credentials: true,
-  })
-);
+      if (!otpVerified && !req.body?.emailVerified) {
+        return res.status(400).json({
+          error:
+            'Please verify your email address with the 6-digit code before creating your account.',
+        });
+      }
 
-app.use(express.json({ limit: '1mb' }));
-app.use(express.urlencoded({ extended: true }));
+      const passwordHash = hashPassword(password);
+      const id = `user-${crypto.randomUUID()}`;
 
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 60,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    error: 'Too many authentication attempts. Please try again after 15 minutes.',
-  },
-});
+      const insertRes = await query(
+        `INSERT INTO users (id, name, email, password_hash, role, provider, email_verified)
+         VALUES ($1, $2, $3, $4, $5, 'email', TRUE)
+         RETURNING id, name, email, role, avatar, provider, email_verified`,
+        [id, name, email, passwordHash, role]
+      );
 
-const apiLimiter = rateLimit({
-  windowMs: 60 * 1000,
-  max: 120,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: 'Too many requests. Please slow down and try again.' },
-});
-
-app.use('/api/auth', authLimiter);
-app.use('/api', apiLimiter);
-
-app.locals.projects = new Map();
-app.locals.tasks = new Map();
-app.locals.team = new Map();
-
-app.get('/health', async (_req, res) => {
-  try {
-    await healthQuery('SELECT 1');
-    return res.json({ status: 'ok', database: 'connected' });
-  } catch (err) {
-    return res
-      .status(500)
-      .json({ status: 'error', error: err?.message || 'DB error' });
-  }
-});
-
-app.get('/api/health', async (_req, res) => {
-  try {
-    await healthQuery('SELECT 1');
-    return res.json({ status: 'ok', database: 'connected' });
-  } catch (err) {
-    return res
-      .status(500)
-      .json({ status: 'error', error: err?.message || 'DB error' });
-  }
-});
-
-app.post('/api/auth/send-otp', async (req, res) => {
-  try {
-    await ensureWorkpulseSchema();
-
-    const email = normalizeEmail(req.body?.email);
-    const password = String(req.body?.password || '');
-    const purpose = req.body?.purpose === 'signin' ? 'signin' : 'register';
-
-    if (!email || !EMAIL_REGEX.test(email)) {
+      otpStore.delete(email);
+      const session = await issueAuthSession(insertRes.rows[0]);
+      return res.status(201).json({ ok: true, ...session });
+    } catch (err) {
+      console.error('[POST /api/auth/register]', err);
       return res
-        .status(400)
-        .json({ error: 'Please enter a valid email address.' });
+        .status(500)
+        .json({ error: 'Registration failed. Please try again.' });
     }
+  });
 
-    const existingUser = await findUserByEmail(email);
+  app.post('/api/auth/login', async (req, res) => {
+    try {
+      await ensureWorkpulseSchema();
 
-    if (purpose === 'signin') {
-      if (!existingUser) {
+      const email = normalizeEmail(req.body?.email);
+      const password = String(req.body?.password || '');
+
+      if (!email || !EMAIL_REGEX.test(email)) {
+        return res
+          .status(400)
+          .json({ error: 'Please enter a valid email address.' });
+      }
+
+      if (!password || password.length < 6) {
+        return res
+          .status(400)
+          .json({ error: 'Password must be at least 6 characters long.' });
+      }
+
+      const userRow = await findUserByEmail(email);
+      if (!userRow) {
         return res.status(404).json({
           error:
             'This email is not registered yet. Please create an account first or sign in with Google.',
         });
       }
 
-      if (existingUser.provider === 'google' && !existingUser.password_hash) {
+      if (userRow.provider === 'google' && !userRow.password_hash) {
         return res.status(400).json({
           error:
             'This account uses Google Sign-In. Please click "Sign in with Google".',
         });
       }
 
-      if (password) {
-        if (password.length < 6) {
-          return res
-            .status(400)
-            .json({ error: 'Password must be at least 6 characters long.' });
-        }
-        if (!verifyPassword(password, existingUser.password_hash)) {
-          return res
-            .status(401)
-            .json({ error: 'Invalid email or password. Please try again.' });
+      if (!verifyPassword(password, userRow.password_hash)) {
+        return res
+          .status(401)
+          .json({ error: 'Invalid email or password. Please try again.' });
+      }
+
+      const session = await issueAuthSession(userRow);
+      return res.json({ ok: true, ...session });
+    } catch (err) {
+      console.error('[POST /api/auth/login]', err);
+      return res.status(500).json({ error: 'Login failed. Please try again.' });
+    }
+  });
+
+  app.post('/api/auth/google', async (req, res) => {
+    try {
+      await ensureWorkpulseSchema();
+
+      const credential = String(req.body?.credential || '').trim();
+
+      if (!credential) {
+        return res
+          .status(400)
+          .json({ error: 'Google credential is missing. Please try again.' });
+      }
+
+      let payload = null;
+
+      if (GOOGLE_CLIENT_ID) {
+        const ticket = await googleClient.verifyIdToken({
+          idToken: credential,
+          audience: GOOGLE_CLIENT_ID,
+        });
+        payload = ticket.getPayload();
+      } else {
+        const parts = credential.split('.');
+        if (parts.length === 3) {
+          payload = JSON.parse(
+            Buffer.from(parts[1], 'base64url').toString('utf8')
+          );
         }
       }
-    } else if (purpose === 'register' && existingUser) {
-      return res.status(409).json({
-        error: 'An account with this email already exists. Please sign in.',
-      });
-    }
 
-    const code = generateSixDigitOtp();
-    const expiresAt = Date.now() + OTP_TTL_MS;
+      const email = normalizeEmail(payload?.email);
+      if (!email || !EMAIL_REGEX.test(email)) {
+        return res
+          .status(400)
+          .json({ error: 'Could not read a valid email from Google account.' });
+      }
 
-    const smtpResult = await trySendEmailViaSmtp({ to: email, code, purpose });
-    if (!smtpResult.sent) {
-      return res.status(503).json({
+      const name =
+        String(payload?.name || '').trim() || formatNameFromEmail(email);
+      const avatar = String(payload?.picture || '').trim();
+      const emailVerified = payload?.email_verified !== false;
+      const role = resolveRole(email, 'member');
+
+      let userRow = await findUserByEmail(email);
+
+      if (userRow) {
+        const updatedRes = await query(
+          `UPDATE users
+           SET name = COALESCE(NULLIF($1, ''), name),
+               avatar = COALESCE(NULLIF($2, ''), avatar),
+               role = $3,
+               provider = 'google',
+               email_verified = $4,
+               updated_at = NOW()
+           WHERE id = $5
+           RETURNING id, name, email, role, avatar, provider, email_verified`,
+          [name, avatar, role, emailVerified, userRow.id]
+        );
+        userRow = updatedRes.rows[0];
+      } else {
+        const id = `google-${payload?.sub || crypto.randomUUID()}`;
+        const insertedRes = await query(
+          `INSERT INTO users (id, name, email, password_hash, role, avatar, provider, email_verified)
+           VALUES ($1, $2, $3, NULL, $4, $5, 'google', $6)
+           RETURNING id, name, email, role, avatar, provider, email_verified`,
+          [id, name, email, role, avatar, emailVerified]
+        );
+        userRow = insertedRes.rows[0];
+      }
+
+      const session = await issueAuthSession(userRow);
+      return res.json({ ok: true, ...session });
+    } catch (err) {
+      console.error('[POST /api/auth/google]', err);
+      return res.status(401).json({
         error:
-          'Email service is not configured yet. Please set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, and SMTP_FROM in .env.',
+          err?.message ||
+          'Google authentication failed. Please check Client ID and origin.',
       });
     }
+  });
 
-    otpStore.set(email, {
-      code,
-      purpose,
-      expiresAt,
-      verified: false,
-    });
+  app.post('/api/auth/refresh', async (req, res) => {
+    try {
+      const refreshToken = String(req.body?.refreshToken || '').trim();
+      if (!refreshToken) {
+        return res.status(400).json({ error: 'Refresh token is required.' });
+      }
 
-    return res.json({
-      ok: true,
-      email,
-      expiresInSeconds: 300,
-      emailSent: true,
-      message: `6-digit verification code sent to ${email}. Check your inbox or spam folder.`,
-    });
-  } catch (err) {
-    console.error('[POST /api/auth/send-otp]', err);
-    return res
-      .status(500)
-      .json({ error: 'Failed to send verification code. Please try again.' });
-  }
-});
+      const decoded = verifyToken(refreshToken, JWT_REFRESH_SECRET);
+      if (!decoded?.sub) {
+        return res
+          .status(401)
+          .json({ error: 'Invalid or expired refresh token.' });
+      }
 
-app.post('/api/auth/verify-otp', async (req, res) => {
-  try {
-    const email = normalizeEmail(req.body?.email);
-    const code = String(req.body?.code || '').trim();
+      const found = await query(
+        `SELECT id, name, email, role, avatar, provider, email_verified, refresh_token
+         FROM users
+         WHERE id = $1
+         LIMIT 1`,
+        [decoded.sub]
+      );
 
-    if (!email || !EMAIL_REGEX.test(email)) {
-      return res
-        .status(400)
-        .json({ error: 'Please enter a valid email address.' });
+      const userRow = found.rows[0];
+      if (!userRow || userRow.refresh_token !== refreshToken) {
+        return res
+          .status(401)
+          .json({ error: 'Refresh token is no longer active.' });
+      }
+
+      const session = await issueAuthSession(userRow);
+      return res.json({ ok: true, ...session });
+    } catch (err) {
+      console.error('[POST /api/auth/refresh]', err);
+      return res.status(500).json({ error: 'Could not refresh session.' });
     }
+  });
 
-    if (!/^\d{6}$/.test(code)) {
-      return res
-        .status(400)
-        .json({ error: 'Please enter the 6-digit verification code.' });
-    }
-
-    const record = otpStore.get(email);
-    if (!record || !record.code) {
-      return res.status(400).json({
-        error: 'No verification code found. Please request a new code.',
-      });
-    }
-
-    if (Date.now() > record.expiresAt) {
-      otpStore.delete(email);
-      return res.status(400).json({
-        error: 'Verification code expired. Please request a new code.',
-      });
-    }
-
-    if (record.code !== code) {
-      return res.status(400).json({
-        error: 'Invalid 6-digit verification code. Please check and try again.',
-      });
-    }
-
-    otpStore.set(email, {
-      ...record,
-      verified: true,
-      verifiedAt: Date.now(),
-    });
-
-    return res.json({
-      ok: true,
-      email,
-      emailVerified: true,
-      message: 'Email ownership verified successfully.',
-    });
-  } catch (err) {
-    console.error('[POST /api/auth/verify-otp]', err);
-    return res
-      .status(500)
-      .json({ error: 'Failed to verify code. Please try again.' });
-  }
-});
-
-app.post('/api/auth/register', async (req, res) => {
-  try {
-    await ensureWorkpulseSchema();
-
-    const name = String(req.body?.name || '').trim();
-    const email = normalizeEmail(req.body?.email);
-    const password = String(req.body?.password || '');
-    const role = resolveRole(email, 'member');
-
-    if (!name || !email || !password) {
-      return res
-        .status(400)
-        .json({ error: 'Name, email, and password are required.' });
-    }
-
-    if (!EMAIL_REGEX.test(email)) {
-      return res
-        .status(400)
-        .json({ error: 'Please enter a valid email address.' });
-    }
-
-    if (password.length < 6) {
-      return res
-        .status(400)
-        .json({ error: 'Password must be at least 6 characters long.' });
-    }
-
-    const existing = await findUserByEmail(email);
-    if (existing) {
-      return res.status(409).json({
-        error: 'An account with this email already exists. Please sign in.',
-      });
-    }
-
-    const otpRecord = otpStore.get(email);
-    const otpVerified = Boolean(
-      otpRecord?.verified &&
-        Date.now() <= (otpRecord?.expiresAt || 0) + 15 * 60 * 1000
-    );
-
-    if (!otpVerified && !req.body?.emailVerified) {
-      return res.status(400).json({
-        error:
-          'Please verify your email address with the 6-digit code before creating your account.',
-      });
-    }
-
-    const passwordHash = hashPassword(password);
-    const id = `user-${crypto.randomUUID()}`;
-
-    const insertRes = await query(
-      `INSERT INTO users (id, name, email, password_hash, role, provider, email_verified)
-       VALUES ($1, $2, $3, $4, $5, 'email', TRUE)
-       RETURNING id, name, email, role, avatar, provider, email_verified`,
-      [id, name, email, passwordHash, role]
-    );
-
-    otpStore.delete(email);
-    const session = await issueAuthSession(insertRes.rows[0]);
-    return res.status(201).json({ ok: true, ...session });
-  } catch (err) {
-    console.error('[POST /api/auth/register]', err);
-    return res
-      .status(500)
-      .json({ error: 'Registration failed. Please try again.' });
-  }
-});
-
-app.post('/api/auth/login', async (req, res) => {
-  try {
-    await ensureWorkpulseSchema();
-
-    const email = normalizeEmail(req.body?.email);
-    const password = String(req.body?.password || '');
-
-    if (!email || !EMAIL_REGEX.test(email)) {
-      return res
-        .status(400)
-        .json({ error: 'Please enter a valid email address.' });
-    }
-
-    if (!password || password.length < 6) {
-      return res
-        .status(400)
-        .json({ error: 'Password must be at least 6 characters long.' });
-    }
-
-    const userRow = await findUserByEmail(email);
-    if (!userRow) {
-      return res.status(404).json({
-        error:
-          'This email is not registered yet. Please create an account first or sign in with Google.',
-      });
-    }
-
-    if (userRow.provider === 'google' && !userRow.password_hash) {
-      return res.status(400).json({
-        error:
-          'This account uses Google Sign-In. Please click "Sign in with Google".',
-      });
-    }
-
-    if (!verifyPassword(password, userRow.password_hash)) {
-      return res
-        .status(401)
-        .json({ error: 'Invalid email or password. Please try again.' });
-    }
-
-    const session = await issueAuthSession(userRow);
-    return res.json({ ok: true, ...session });
-  } catch (err) {
-    console.error('[POST /api/auth/login]', err);
-    return res.status(500).json({ error: 'Login failed. Please try again.' });
-  }
-});
-
-app.post('/api/auth/google', async (req, res) => {
-  try {
-    await ensureWorkpulseSchema();
-
-    const credential = String(req.body?.credential || '').trim();
-
-    if (!credential) {
-      return res
-        .status(400)
-        .json({ error: 'Google credential is missing. Please try again.' });
-    }
-
-    let payload = null;
-
-    if (GOOGLE_CLIENT_ID) {
-      const ticket = await googleClient.verifyIdToken({
-        idToken: credential,
-        audience: GOOGLE_CLIENT_ID,
-      });
-      payload = ticket.getPayload();
-    } else {
-      const parts = credential.split('.');
-      if (parts.length === 3) {
-        payload = JSON.parse(
-          Buffer.from(parts[1], 'base64url').toString('utf8')
+  app.post('/api/auth/logout', async (req, res) => {
+    try {
+      const refreshToken = String(req.body?.refreshToken || '').trim();
+      if (refreshToken) {
+        await query(
+          `UPDATE users SET refresh_token = NULL, updated_at = NOW() WHERE refresh_token = $1`,
+          [refreshToken]
         );
       }
+    } catch {
+      // Ignore errors on logout
     }
+    return res.json({ ok: true });
+  });
 
-    const email = normalizeEmail(payload?.email);
-    if (!email || !EMAIL_REGEX.test(email)) {
-      return res
-        .status(400)
-        .json({ error: 'Could not read a valid email from Google account.' });
+  app.use('/api', attachUser);
+
+  app.get('/api/auth/me', (req, res) => {
+    if (!req.user) {
+      return res.status(401).json({ error: 'Not authenticated' });
     }
+    return res.json({ ok: true, user: req.user });
+  });
 
-    const name =
-      String(payload?.name || '').trim() || formatNameFromEmail(email);
-    const avatar = String(payload?.picture || '').trim();
-    const emailVerified = payload?.email_verified !== false;
-    const role = resolveRole(email, 'member');
+  app.use('/api/projects', projectRoutes);
+  app.use('/api/tasks', taskRoutes);
+  app.use('/api/team', teamRoutes);
+  app.post(
+    '/api/ai/assist',
+    aiRateLimit(),
+    validateAssist,
+    createAssist(aiOptions)
+  );
 
-    let userRow = await findUserByEmail(email);
+  app.use('/api', apiNotFound);
 
-    if (userRow) {
-      const updatedRes = await query(
-        `UPDATE users
-         SET name = COALESCE(NULLIF($1, ''), name),
-             avatar = COALESCE(NULLIF($2, ''), avatar),
-             role = $3,
-             provider = 'google',
-             email_verified = $4,
-             updated_at = NOW()
-         WHERE id = $5
-         RETURNING id, name, email, role, avatar, provider, email_verified`,
-        [
-          name,
-          avatar,
-          resolveRole(email, 'member'),
-          emailVerified,
-          userRow.id,
-        ]
-      );
-      userRow = updatedRes.rows[0];
-    } else {
-      const id = `google-${payload?.sub || crypto.randomUUID()}`;
-      const insertedRes = await query(
-        `INSERT INTO users (id, name, email, password_hash, role, avatar, provider, email_verified)
-         VALUES ($1, $2, $3, NULL, $4, $5, 'google', $6)
-         RETURNING id, name, email, role, avatar, provider, email_verified`,
-        [id, name, email, role, avatar, emailVerified]
-      );
-      userRow = insertedRes.rows[0];
-    }
+  if (fs.existsSync(distDir)) {
+    app.use(express.static(distDir));
 
-    const session = await issueAuthSession(userRow);
-    return res.json({ ok: true, ...session });
-  } catch (err) {
-    console.error('[POST /api/auth/google]', err);
-    return res.status(401).json({
-      error:
-        err?.message ||
-        'Google authentication failed. Please check Client ID and origin.',
+    app.get('/{*splat}', (req, res, next) => {
+      if (req.path.startsWith('/api') || req.path === '/health') {
+        return next();
+      }
+      return res.sendFile(path.join(distDir, 'index.html'));
     });
   }
-});
 
-app.post('/api/auth/refresh', async (req, res) => {
-  try {
-    const refreshToken = String(req.body?.refreshToken || '').trim();
-    if (!refreshToken) {
-      return res.status(400).json({ error: 'Refresh token is required.' });
-    }
+  app.use(jsonError, errorHandler);
 
-    const decoded = verifyToken(refreshToken, JWT_REFRESH_SECRET);
-    if (!decoded?.sub) {
-      return res
-        .status(401)
-        .json({ error: 'Invalid or expired refresh token.' });
-    }
-
-    const found = await query(
-      `SELECT id, name, email, role, avatar, provider, email_verified, refresh_token
-       FROM users
-       WHERE id = $1
-       LIMIT 1`,
-      [decoded.sub]
-    );
-
-    const userRow = found.rows[0];
-    if (!userRow || userRow.refresh_token !== refreshToken) {
-      return res
-        .status(401)
-        .json({ error: 'Refresh token is no longer active.' });
-    }
-
-    const session = await issueAuthSession(userRow);
-    return res.json({ ok: true, ...session });
-  } catch (err) {
-    console.error('[POST /api/auth/refresh]', err);
-    return res.status(500).json({ error: 'Could not refresh session.' });
-  }
-});
-
-app.post('/api/auth/logout', async (req, res) => {
-  try {
-    const refreshToken = String(req.body?.refreshToken || '').trim();
-    if (refreshToken) {
-      await query(
-        `UPDATE users SET refresh_token = NULL, updated_at = NOW() WHERE refresh_token = $1`,
-        [refreshToken]
-      );
-    }
-  } catch {
-    // Ignore errors on logout
-  }
-  return res.json({ ok: true });
-});
-
-app.use('/api', attachUser);
-
-app.get('/api/auth/me', (req, res) => {
-  if (!req.user) {
-    return res.status(401).json({ error: 'Not authenticated' });
-  }
-  return res.json({ ok: true, user: req.user });
-});
-
-app.use('/api/projects', projectRoutes);
-app.use('/api/tasks', taskRoutes);
-app.use('/api/team', teamRoutes);
-app.post(
-  '/api/ai/assist',
-  aiRateLimit(),
-  validateAssist,
-  createAssist(aiOptions)
-);
-
-app.use('/api', apiNotFound);
-
-if (fs.existsSync(distDir)) {
-  app.use(express.static(distDir));
-
-  app.get('/{*splat}', (req, res, next) => {
-    if (req.path.startsWith('/api') || req.path === '/health') {
-      return next();
-    }
-    return res.sendFile(path.join(distDir, 'index.html'));
+  app.use((err, _req, res, _next) => {
+    console.error('[Unhandled Server Error]', err);
+    const status = Number.isInteger(err?.status) ? err.status : 500;
+    return res
+      .status(status)
+      .json({ error: err?.message || 'Internal server error' });
   });
-}
-
-app.use(jsonError, errorHandler);
-
-app.use((err, _req, res, _next) => {
-  console.error('[Unhandled Server Error]', err);
-  const status = Number.isInteger(err?.status) ? err.status : 500;
-  return res.status(status).json({ error: err?.message || 'Internal server error' });
-});
 
   return app;
 }
+
 export default async function createServer(clientUrl, options = {}) {
-  return createApp({ clientUrl, ...options });
+  return createApp(clientUrl, options);
 }
-
-
