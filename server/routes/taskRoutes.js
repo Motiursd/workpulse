@@ -3,50 +3,92 @@ import { Router } from 'express';
 import {
   date,
   text,
-  validate
+  validate,
 } from '../management.js';
 
 import {
   listTasks,
   saveTask,
-  deleteTask
+  deleteTask,
 } from '../controllers/taskController.js';
+
+import {
+  requireAuth,
+  requireAdmin,
+  filterItemsForUser,
+} from '../middleware/rbac.js';
 
 const router = Router();
 
-const check = validate({
-  title: text(180),
+const check = validate(
+  {
+    title: text(180),
 
-  projectId: v =>
-    text(100)(v) && v.length > 0,
+    projectId: (v) =>
+      text(100)(v) && v.length > 0,
 
-  project: v =>
-    text(150)(v) && v.length > 0,
+    project: (v) =>
+      text(150)(v) && v.length > 0,
 
-  description: text(2000),
-  assignee: text(120),
-  dueDate: date,
+    description: text(2000),
+    assignee: text(120),
+    dueDate: date,
 
-  priority: v => [
-    'Low',
-    'Medium',
-    'High'
-  ].includes(v),
+    priority: (v) =>
+      [
+        'Low',
+        'Medium',
+        'High',
+      ].includes(v),
 
-  status: v => [
-    'Todo',
-    'In Progress',
-    'Completed'
-  ].includes(v)
+    status: (v) =>
+      [
+        'Todo',
+        'In Progress',
+        'Completed',
+      ].includes(v),
+  },
+  ['title']
+);
 
-}, ['title']);
+function attachTaskActorMetadata(req, _res, next) {
+  if (req.user && req.body && typeof req.body === 'object') {
+    if (!req.body.userId) req.body.userId = req.user.id;
+    if (!req.body.userEmail) req.body.userEmail = req.user.email;
+    if (!req.body.createdBy) req.body.createdBy = req.user.id;
+  }
+  return next();
+}
 
-router.get('/', listTasks);
+function scopeTasksResponse(req, res, next) {
+  const originalJson = res.json.bind(res);
+  res.json = (body) => {
+    if (Array.isArray(body)) {
+      return originalJson(filterItemsForUser(body, req.user));
+    }
+    if (body && typeof body === 'object' && Array.isArray(body.data)) {
+      return originalJson({
+        ...body,
+        data: filterItemsForUser(body.data, req.user),
+      });
+    }
+    if (body && typeof body === 'object' && Array.isArray(body.tasks)) {
+      return originalJson({
+        ...body,
+        tasks: filterItemsForUser(body.tasks, req.user),
+      });
+    }
+    return originalJson(body);
+  };
+  return next();
+}
 
-router.post('/', check, saveTask);
+router.get('/', requireAuth, scopeTasksResponse, listTasks);
 
-router.patch('/:id', check, saveTask);
+router.post('/', requireAuth, requireAdmin, attachTaskActorMetadata, check, saveTask);
 
-router.delete('/:id', deleteTask);
+router.patch('/:id', requireAuth, requireAdmin, check, saveTask);
+
+router.delete('/:id', requireAuth, requireAdmin, deleteTask);
 
 export default router;

@@ -45,13 +45,12 @@ function normalizeEmail(email) {
 
 function resolveRole(email, requestedRole = 'member') {
   const normalized = normalizeEmail(email);
-  if (
-    ADMIN_EMAILS.includes(normalized) ||
-    String(requestedRole || '').trim().toLowerCase() === 'admin'
-  ) {
+  if (ADMIN_EMAILS.includes(normalized)) {
     return 'admin';
   }
-  return String(requestedRole || 'member').trim() || 'member';
+  return String(requestedRole || '').trim().toLowerCase() === 'member'
+    ? 'member'
+    : 'member';
 }
 
 function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
@@ -100,8 +99,7 @@ function verifyToken(token, secret) {
   if (!token || typeof token !== 'string') return null;
   const parts = token.split('.');
   if (parts.length !== 3) return null;
-  const [, body, signature] = parts;
-  const [header] = parts;
+  const [header, body, signature] = parts;
   const expectedSig = crypto
     .createHmac('sha256', secret)
     .update(`${header}.${body}`)
@@ -278,7 +276,7 @@ app.use(
 
 const allowedOrigins = String(
   process.env.CORS_ORIGINS ||
-    'http://localhost:5173,http://localhost:5174,http://localhost:5175,http://127.0.0.1:5173'
+    'https://workpulse-wq7q.onrender.com,http://localhost:5173,http://localhost:5174,http://localhost:5175,http://127.0.0.1:5173'
 )
   .split(',')
   .map((o) => o.trim())
@@ -290,7 +288,9 @@ app.use(
       if (!origin || allowedOrigins.includes(origin)) {
         return callback(null, true);
       }
-      return callback(null, true);
+      const err = new Error(`Origin ${origin} is not allowed by CORS policy.`);
+      err.status = 403;
+      return callback(err);
     },
     credentials: true,
   })
@@ -299,16 +299,26 @@ app.use(
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true }));
 
-app.use(
-  '/api',
-  rateLimit({
-    windowMs: 60 * 1000,
-    max: 120,
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: { error: 'Too many requests. Please slow down and try again.' },
-  })
-);
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: 'Too many authentication attempts. Please try again after 15 minutes.',
+  },
+});
+
+const apiLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests. Please slow down and try again.' },
+});
+
+app.use('/api/auth', authLimiter);
+app.use('/api', apiLimiter);
 
 app.locals.projects = new Map();
 app.locals.tasks = new Map();
@@ -481,7 +491,7 @@ app.post('/api/auth/register', async (req, res) => {
     const name = String(req.body?.name || '').trim();
     const email = normalizeEmail(req.body?.email);
     const password = String(req.body?.password || '');
-    const role = resolveRole(email, req.body?.role || 'member');
+    const role = resolveRole(email, 'member');
 
     if (!name || !email || !password) {
       return res
@@ -595,7 +605,6 @@ app.post('/api/auth/google', async (req, res) => {
     await ensureWorkpulseSchema();
 
     const credential = String(req.body?.credential || '').trim();
-    const requestedRole = String(req.body?.role || 'member').trim();
 
     if (!credential) {
       return res
@@ -631,7 +640,7 @@ app.post('/api/auth/google', async (req, res) => {
       String(payload?.name || '').trim() || formatNameFromEmail(email);
     const avatar = String(payload?.picture || '').trim();
     const emailVerified = payload?.email_verified !== false;
-    const role = resolveRole(email, requestedRole);
+    const role = resolveRole(email, 'member');
 
     let userRow = await findUserByEmail(email);
 
@@ -649,7 +658,7 @@ app.post('/api/auth/google', async (req, res) => {
         [
           name,
           avatar,
-          resolveRole(email, userRow.role || role),
+          resolveRole(email, 'member'),
           emailVerified,
           userRow.id,
         ]
@@ -760,7 +769,8 @@ app.use(jsonError, errorHandler);
 
 app.use((err, _req, res, _next) => {
   console.error('[Unhandled Server Error]', err);
-  return res.status(500).json({ error: 'Internal server error' });
+  const status = Number.isInteger(err?.status) ? err.status : 500;
+  return res.status(status).json({ error: err?.message || 'Internal server error' });
 });
 
 export function createApp() {

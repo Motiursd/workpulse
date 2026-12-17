@@ -20,6 +20,34 @@ function checkIsAdmin(user) {
   return role === "admin" || email === ADMIN_EMAIL;
 }
 
+function matchesCurrentUserTask(task, user) {
+  const email = String(user?.email || "").trim().toLowerCase();
+  const name = String(user?.name || "").trim().toLowerCase();
+  const emailPrefix = email.includes("@") ? email.split("@")[0] : "";
+
+  const itemEmail = String(
+    task?.userEmail || task?.email || task?.assigneeEmail || ""
+  )
+    .trim()
+    .toLowerCase();
+  const itemAssignee = String(
+    task?.assignee || task?.userName || task?.ownerName || ""
+  )
+    .trim()
+    .toLowerCase();
+
+  if (email && itemEmail && itemEmail === email) return true;
+  if (
+    itemAssignee &&
+    ((name && itemAssignee === name) ||
+      (email && itemAssignee === email) ||
+      (emailPrefix && itemAssignee === emailPrefix))
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function getWorkspacePrefs() {
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
@@ -74,7 +102,8 @@ function matchesStatusFilter(taskStatus, filterValue) {
 
 const Tasks = () => {
   const auth = useAuth();
-  const isAdmin = checkIsAdmin(auth?.user);
+  const currentUser = auth?.user;
+  const isAdmin = checkIsAdmin(currentUser);
 
   const {
     projects,
@@ -143,9 +172,18 @@ const Tasks = () => {
   }, [primaryProjectName]);
 
   const safeTasks = Array.isArray(tasks) ? tasks : [];
+  const roleScopedTasks = useMemo(() => {
+    if (isAdmin) return safeTasks;
+    return safeTasks.filter((task) => matchesCurrentUserTask(task, currentUser));
+  }, [safeTasks, isAdmin, currentUser]);
+
   const displayError = localError || error;
 
   const handleToggleForm = () => {
+    if (!isAdmin) {
+      showToast("Only Admin can add tasks.", "error");
+      return;
+    }
     setLocalError(null);
     setShowForm((prev) => {
       const next = !prev;
@@ -161,6 +199,10 @@ const Tasks = () => {
 
   const handleCreateTask = async (e) => {
     e.preventDefault();
+    if (!isAdmin) {
+      showToast("Only Admin can add tasks.", "error");
+      return;
+    }
     if (!formData.title.trim() || submitting) return;
 
     const payload = {
@@ -192,6 +234,10 @@ const Tasks = () => {
 
   const handleCycleStatus = async (task) => {
     if (!task) return;
+    if (!isAdmin) {
+      showToast("Only Admin can change task status.", "error");
+      return;
+    }
     const currentIndex = statusOrder.indexOf(task.status);
     const nextStatus = statusOrder[(currentIndex + 1) % statusOrder.length];
 
@@ -253,7 +299,7 @@ const Tasks = () => {
     const q = searchTerm.trim().toLowerCase();
     const pFilter = String(priorityFilter || "all").toLowerCase();
 
-    const list = safeTasks.filter((task) => {
+    const list = roleScopedTasks.filter((task) => {
       if (!task) return false;
       const projectLabel = resolveTaskProjectName(task.project);
       const matchesSearch =
@@ -286,7 +332,7 @@ const Tasks = () => {
 
     return list;
   }, [
-    safeTasks,
+    roleScopedTasks,
     searchTerm,
     statusFilter,
     priorityFilter,
@@ -296,17 +342,18 @@ const Tasks = () => {
 
   const stats = useMemo(() => {
     return {
-      total: safeTasks.length,
-      todo: safeTasks.filter((t) => String(t.status).toLowerCase() === "todo")
-        .length,
-      inProgress: safeTasks.filter(
+      total: roleScopedTasks.length,
+      todo: roleScopedTasks.filter(
+        (t) => String(t.status).toLowerCase() === "todo"
+      ).length,
+      inProgress: roleScopedTasks.filter(
         (t) => String(t.status).toLowerCase() === "in progress"
       ).length,
-      completed: safeTasks.filter(
+      completed: roleScopedTasks.filter(
         (t) => String(t.status).toLowerCase() === "completed"
       ).length,
     };
-  }, [safeTasks]);
+  }, [roleScopedTasks]);
 
   const getStatusBadgeClass = (status) => {
     if (status === "Completed") return "status-completed";
@@ -334,19 +381,23 @@ const Tasks = () => {
     <div className="dashboard-container">
       <div className="dashboard-header">
         <div>
-          <h1>Tasks</h1>
+          <h1>{isAdmin ? "Tasks" : "My Tasks"}</h1>
           <p className="dashboard-subtitle">
-            Assign tasks, update execution status, and filter by priority or progress.
+            {isAdmin
+              ? "Assign tasks, update execution status, and filter by priority or progress."
+              : "Live view of tasks assigned to your account."}
           </p>
         </div>
         <div className="dashboard-actions">
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={handleToggleForm}
-          >
-            {showForm ? "Close Form" : "+ Add Task"}
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={handleToggleForm}
+            >
+              {showForm ? "Close Form" : "+ Add Task"}
+            </button>
+          )}
         </div>
       </div>
 
@@ -399,7 +450,7 @@ const Tasks = () => {
               marginTop: "4px",
             }}
           >
-            {loading && safeTasks.length === 0 ? "..." : stats.total}
+            {loading && roleScopedTasks.length === 0 ? "..." : stats.total}
           </div>
         </div>
         <div className="dashboard-card" style={{ padding: "14px 16px" }}>
@@ -414,7 +465,7 @@ const Tasks = () => {
               marginTop: "4px",
             }}
           >
-            {loading && safeTasks.length === 0 ? "..." : stats.todo}
+            {loading && roleScopedTasks.length === 0 ? "..." : stats.todo}
           </div>
         </div>
         <div className="dashboard-card" style={{ padding: "14px 16px" }}>
@@ -429,7 +480,7 @@ const Tasks = () => {
               marginTop: "4px",
             }}
           >
-            {loading && safeTasks.length === 0 ? "..." : stats.inProgress}
+            {loading && roleScopedTasks.length === 0 ? "..." : stats.inProgress}
           </div>
         </div>
         <div className="dashboard-card" style={{ padding: "14px 16px" }}>
@@ -444,12 +495,12 @@ const Tasks = () => {
               marginTop: "4px",
             }}
           >
-            {loading && safeTasks.length === 0 ? "..." : stats.completed}
+            {loading && roleScopedTasks.length === 0 ? "..." : stats.completed}
           </div>
         </div>
       </div>
 
-      {showForm && (
+      {isAdmin && showForm && (
         <div className="dashboard-card" style={{ marginBottom: "20px" }}>
           <div className="card-header">
             <h3>Create New Task</h3>
@@ -505,7 +556,9 @@ const Tasks = () => {
             </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-              <label style={{ fontSize: "13px", fontWeight: 600 }}>Assignee</label>
+              <label style={{ fontSize: "13px", fontWeight: 600 }}>
+                Assignee
+              </label>
               <select
                 value={formData.assignee}
                 onChange={(e) =>
@@ -526,7 +579,9 @@ const Tasks = () => {
             </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-              <label style={{ fontSize: "13px", fontWeight: 600 }}>Priority</label>
+              <label style={{ fontSize: "13px", fontWeight: 600 }}>
+                Priority
+              </label>
               <select
                 value={formData.priority}
                 onChange={(e) =>
@@ -538,9 +593,9 @@ const Tasks = () => {
                   border: "1px solid #cbd5e1",
                 }}
               >
-                <option value="High">High</option>
-                <option value="Medium">Medium</option>
                 <option value="Low">Low</option>
+                <option value="Medium">Medium</option>
+                <option value="High">High</option>
               </select>
             </div>
 
@@ -586,10 +641,11 @@ const Tasks = () => {
                 gridColumn: "1 / -1",
                 display: "flex",
                 justifyContent: "flex-end",
+                gap: "10px",
               }}
             >
               <button type="submit" className="btn-primary" disabled={submitting}>
-                {submitting ? "Saving..." : "Create Task"}
+                {submitting ? "Creating..." : "Create Task"}
               </button>
             </div>
           </form>
@@ -609,36 +665,34 @@ const Tasks = () => {
           onReset={handleResetFilters}
         />
 
-        <div
-          className="project-list"
-          style={{ gap: prefs.compactCards ? "8px" : "12px" }}
-        >
-          {loading && safeTasks.length === 0 ? (
+        <div className="project-list" style={{ marginTop: "16px" }}>
+          {loading && roleScopedTasks.length === 0 ? (
             <p className="dashboard-subtitle">Loading tasks...</p>
           ) : filteredTasks.length === 0 ? (
-            <p className="dashboard-subtitle">No matching tasks found.</p>
+            <p className="dashboard-subtitle">
+              {isAdmin
+                ? "No matching tasks found."
+                : "No tasks are assigned to your account yet."}
+            </p>
           ) : (
             filteredTasks.map((task, idx) => {
-              const title = task.title || "Untitled Task";
-              const projectLabel = resolveTaskProjectName(task.project);
-              const assigneeLabel = task.assignee || "Unassigned";
-              const priorityLabel = ["High", "Medium", "Low"].includes(task.priority)
-                ? task.priority
-                : "Medium";
+              const priorityLabel = task.priority || "Medium";
               const pStyle = PRIORITY_STYLES[priorityLabel] || PRIORITY_STYLES.Medium;
-              const statusLabel = task.status || "Todo";
+              const projectLabel = resolveTaskProjectName(task.project);
 
               return (
                 <div
                   key={task.id ?? idx}
                   className="project-item"
-                  style={prefs.compactCards ? { padding: "10px 14px" } : undefined}
+                  style={
+                    prefs.compactCards ? { padding: "10px 14px" } : undefined
+                  }
                 >
                   <div className="project-info">
-                    <h4>{title}</h4>
+                    <h4>{task.title || "Untitled Task"}</h4>
                     <p>
-                      Project: <strong>{projectLabel}</strong> • Assignee:{" "}
-                      <strong>{assigneeLabel}</strong>
+                      {projectLabel} • Assignee:{" "}
+                      <strong>{task.assignee || "Unassigned"}</strong>
                       {task.dueDate ? ` • Due ${task.dueDate}` : ""}
                     </p>
                   </div>
@@ -653,10 +707,10 @@ const Tasks = () => {
                   >
                     <span
                       style={{
-                        padding: "4px 10px",
-                        borderRadius: "999px",
                         fontSize: "12px",
                         fontWeight: 600,
+                        padding: "4px 10px",
+                        borderRadius: "999px",
                         backgroundColor: pStyle.bg,
                         color: pStyle.color,
                         border: `1px solid ${pStyle.border}`,
@@ -665,17 +719,26 @@ const Tasks = () => {
                       {priorityLabel}
                     </span>
 
-                    <span className={`status-badge ${getStatusBadgeClass(statusLabel)}`}>
-                      {statusLabel}
-                    </span>
-
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={() => handleCycleStatus(task)}
-                    >
-                      Next Status
-                    </button>
+                    {isAdmin ? (
+                      <button
+                        type="button"
+                        className={`status-badge ${getStatusBadgeClass(
+                          task.status
+                        )}`}
+                        style={{ cursor: "pointer", border: "none" }}
+                        onClick={() => handleCycleStatus(task)}
+                      >
+                        {task.status || "Todo"}
+                      </button>
+                    ) : (
+                      <span
+                        className={`status-badge ${getStatusBadgeClass(
+                          task.status
+                        )}`}
+                      >
+                        {task.status || "Todo"}
+                      </span>
+                    )}
 
                     {isAdmin && (
                       <button

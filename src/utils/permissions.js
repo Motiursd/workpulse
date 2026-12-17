@@ -15,16 +15,25 @@ const ALL_PERMISSIONS = [
 
 const ROLE_PERMISSIONS = {
   [ROLES.ADMIN]: ALL_PERMISSIONS,
-  [ROLES.MEMBER]: [
-    'task:create',
-    'task:edit',
-  ],
+  [ROLES.MEMBER]: [],
 };
+
+export function normalizeRole(role) {
+  return String(role || ROLES.MEMBER).trim().toLowerCase();
+}
+
+export function isAdminRole(role) {
+  return normalizeRole(role) === ROLES.ADMIN;
+}
 
 export function hasPermission(role, permission) {
   if (!role || !permission) return false;
-  const normalizedRole = String(role).toLowerCase();
+  const normalizedRole = normalizeRole(role);
   if (normalizedRole === ROLES.ADMIN) return true;
   const allowed = ROLE_PERMISSIONS[normalizedRole] || [];
   return allowed.includes(permission);
+}
+
+export function canPerformAction(user, permission) {
+  return hasPermission(user?.role, permission);
 }

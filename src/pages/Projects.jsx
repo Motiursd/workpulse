@@ -67,6 +67,10 @@ const Projects = () => {
   const displayError = localError || error;
 
   const handleOpenCreate = () => {
+    if (!isAdmin) {
+      showToast("Only Admin can create projects.", "error");
+      return;
+    }
     setLocalError(null);
     setEditingId(null);
     setFormData({
@@ -77,6 +81,10 @@ const Projects = () => {
   };
 
   const handleOpenEdit = (project) => {
+    if (!isAdmin) {
+      showToast("Only Admin can edit projects.", "error");
+      return;
+    }
     setLocalError(null);
     setEditingId(project.id);
     setFormData({
@@ -132,6 +140,10 @@ const Projects = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!isAdmin) {
+      showToast("Only Admin can save projects.", "error");
+      return;
+    }
     if (!formData.name.trim() || submitting) return;
 
     const rawProgress = Number(formData.progress);
@@ -176,7 +188,9 @@ const Projects = () => {
   const safeProjects = Array.isArray(projects) ? projects : [];
   const roleScopedProjects = useMemo(() => {
     if (isAdmin) return safeProjects;
-    return safeProjects.filter((project) => matchesCurrentUser(project, currentUser));
+    return safeProjects.filter((project) =>
+      matchesCurrentUser(project, currentUser)
+    );
   }, [safeProjects, isAdmin, currentUser]);
 
   const filteredProjects = roleScopedProjects.filter((project) => {
@@ -202,7 +216,7 @@ const Projects = () => {
           <p className="dashboard-subtitle">
             {isAdmin
               ? "Create, update, filter, and track team projects across milestones."
-              : "View and update projects assigned to your account."}
+              : "Live view of projects assigned to your account."}
           </p>
         </div>
         <div className="dashboard-actions">
@@ -247,7 +261,7 @@ const Projects = () => {
         </div>
       )}
 
-      {showForm && (
+      {isAdmin && showForm && (
         <div className="dashboard-card" style={{ marginBottom: "20px" }}>
           <div className="card-header">
             <h3>{editingId !== null ? "Edit Project" : "Create New Project"}</h3>
@@ -408,8 +422,10 @@ const Projects = () => {
               const displayProgress = Number.isNaN(rawPct)
                 ? 0
                 : Math.max(0, Math.min(100, rawPct));
-              const isCompleted = project.status === "Completed" || displayProgress === 100;
-              const statusLabel = project.status || (isCompleted ? "Completed" : "In Progress");
+              const isCompleted =
+                project.status === "Completed" || displayProgress === 100;
+              const statusLabel =
+                project.status || (isCompleted ? "Completed" : "In Progress");
 
               return (
                 <div key={project.id ?? idx} className="project-item">
@@ -421,7 +437,14 @@ const Projects = () => {
                     </p>
                   </div>
 
-                  <div style={{ display: "flex", alignItems: "center", gap: "16px", flexWrap: "wrap" }}>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "16px",
+                      flexWrap: "wrap",
+                    }}
+                  >
                     <div className="project-progress-box">
                       <div className="progress-meta">
                         <span
@@ -443,17 +466,17 @@ const Projects = () => {
                       </div>
                     </div>
 
-                    <div style={{ display: "flex", gap: "8px" }}>
-                      <button
-                        type="button"
-                        className="btn-secondary"
-                        disabled={deletingId === project.id}
-                        onClick={() => handleOpenEdit(project)}
-                      >
-                        Edit
-                      </button>
+                    {isAdmin && (
+                      <div style={{ display: "flex", gap: "8px" }}>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          disabled={deletingId === project.id}
+                          onClick={() => handleOpenEdit(project)}
+                        >
+                          Edit
+                        </button>
 
-                      {isAdmin && (
                         <button
                           type="button"
                           className="btn-secondary"
@@ -463,8 +486,8 @@ const Projects = () => {
                         >
                           {deletingId === project.id ? "Deleting..." : "Delete"}
                         </button>
-                      )}
-                    </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               );
