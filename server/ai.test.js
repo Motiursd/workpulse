@@ -9,7 +9,13 @@ import { aiRateLimit } from './middleware/aiRateLimit.js';
 const path = '/api/ai/assist';
 const input = { prompt: 'Plan the sprint', context: 'WorkPulse' };
 const api = (env = {}, fetchImpl = fetch) =>
-  request(createApp('http://localhost:5173', { env, fetchImpl }));
+  request(
+    createApp('http://localhost:5173', {
+      env,
+      fetchImpl,
+      healthQuery: async () => ({ rows: [{}] })
+    })
+  );
 
 const fake = {
   AI_ENABLED: 'true',
@@ -82,7 +88,11 @@ test('Bad JSON on both APIs, oversized body and unknown route', async () => {
     const res = await client.post(url).type('json').send('{').expect(400);
     assert.equal(res.body.message, 'Invalid JSON');
   }
-  await client.post(path).send({ prompt: 'x'.repeat(110000) }).expect(413);
+await client
+  .post(path)
+  .send({ prompt: 'x'.repeat(1024 * 1024 + 1) })
+  .expect(413);
+  
   const res = await client.get('/api/unknown-be04').expect(404);
   assert.equal(res.body.success, false);
 });

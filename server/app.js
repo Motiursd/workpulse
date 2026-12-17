@@ -5,12 +5,13 @@ import { fileURLToPath } from 'url';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
-import rateLimit from 'express-rate-limit';
+import { rateLimit } from 'express-rate-limit';
 import { OAuth2Client } from 'google-auth-library';
 import { query } from './db.js';
 import { ensureWorkpulseSchema } from './workpulse-db.js';
 import projectRoutes from './routes/projectRoutes.js';
 import taskRoutes from './routes/taskRoutes.js';
+import teamRoutes from './routes/teamRoutes.js';
 import { jsonError } from './management.js';
 import { requestLogger, apiNotFound, errorHandler } from './middleware/http.js';
 import { aiRateLimit } from './middleware/aiRateLimit.js';
@@ -20,7 +21,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const distDir = path.resolve(__dirname, '..', 'dist');
 
-const app = express();
+//const app = express();
 
 const JWT_SECRET =
   process.env.JWT_SECRET || 'dev_workpulse_jwt_secret_change_in_prod';
@@ -37,7 +38,7 @@ const googleClient = new OAuth2Client(GOOGLE_CLIENT_ID || undefined);
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const OTP_TTL_MS = 5 * 60 * 1000;
-const otpStore = new Map();
+//const otpStore = new Map();
 
 function normalizeEmail(email) {
   return String(email || '').trim().toLowerCase();
@@ -265,6 +266,12 @@ async function attachUser(req, _res, next) {
   }
 }
 
+export function createApp(clientUrl, options = {}) {
+  const app = express();
+  const otpStore = new Map();
+
+  const { healthQuery = query, ...aiOptions } = options;
+
 app.set('trust proxy', 1);
 app.use(requestLogger);
 
@@ -281,16 +288,26 @@ const allowedOrigins = String(
   .split(',')
   .map((o) => o.trim())
   .filter(Boolean);
+if (clientUrl && !process.env.CORS_ORIGINS) {
+  allowedOrigins.push(clientUrl);
+}
 
 app.use(
   cors({
     origin(origin, callback) {
+<<<<<<< HEAD
       if (!origin || allowedOrigins.includes(origin)) {
         return callback(null, true);
       }
       const err = new Error(`Origin ${origin} is not allowed by CORS policy.`);
       err.status = 403;
       return callback(err);
+=======
+      return callback(
+        null,
+        !origin || allowedOrigins.includes(origin)
+      );
+>>>>>>> f1f1d60983b3edbab74341d4b351084a96f5daa3
     },
     credentials: true,
   })
@@ -322,10 +339,11 @@ app.use('/api', apiLimiter);
 
 app.locals.projects = new Map();
 app.locals.tasks = new Map();
+app.locals.team = new Map();
 
 app.get('/health', async (_req, res) => {
   try {
-    await query('SELECT 1');
+    await healthQuery('SELECT 1');
     return res.json({ status: 'ok', database: 'connected' });
   } catch (err) {
     return res
@@ -336,7 +354,7 @@ app.get('/health', async (_req, res) => {
 
 app.get('/api/health', async (_req, res) => {
   try {
-    await query('SELECT 1');
+    await healthQuery('SELECT 1');
     return res.json({ status: 'ok', database: 'connected' });
   } catch (err) {
     return res
@@ -750,7 +768,13 @@ app.get('/api/auth/me', (req, res) => {
 
 app.use('/api/projects', projectRoutes);
 app.use('/api/tasks', taskRoutes);
-app.post('/api/ai/assist', aiRateLimit(), validateAssist, createAssist());
+app.use('/api/team', teamRoutes);
+app.post(
+  '/api/ai/assist',
+  aiRateLimit(),
+  validateAssist,
+  createAssist(aiOptions)
+);
 
 app.use('/api', apiNotFound);
 
@@ -773,8 +797,11 @@ app.use((err, _req, res, _next) => {
   return res.status(status).json({ error: err?.message || 'Internal server error' });
 });
 
-export function createApp() {
   return app;
 }
 
+<<<<<<< HEAD
 export default app;
+=======
+export default createApp();
+>>>>>>> f1f1d60983b3edbab74341d4b351084a96f5daa3

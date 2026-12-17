@@ -10,7 +10,10 @@
     "test": "jest --coverage",
     "test:be05": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config jest.be05.config.cjs --runInBand --coverage",
     "start": "node server/index.js",
-    "test:health": "node --test server/health.test.js"
+    "test:health": "node --test server/health.test.js",
+    "test:us07": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config jest.us07.config.cjs --runInBand --coverage",
+    "test:server": "node --test server/health.test.js server/management.test.js server/ai.test.js server/us04.test.js",
+    "test:regression": "npm run test:server && npm test -- --runInBand && npm run test:us07"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",

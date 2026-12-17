@@ -8,6 +8,7 @@ import {
 
 import {
   listTasks,
+  getTask,
   saveTask,
   deleteTask,
 } from '../controllers/taskController.js';
@@ -60,6 +61,7 @@ function attachTaskActorMetadata(req, _res, next) {
   return next();
 }
 
+<<<<<<< HEAD
 function scopeTasksResponse(req, res, next) {
   const originalJson = res.json.bind(res);
   res.json = (body) => {
@@ -82,6 +84,10 @@ function scopeTasksResponse(req, res, next) {
   };
   return next();
 }
+=======
+router.get('/', listTasks);
+router.get('/:id', getTask);
+>>>>>>> f1f1d60983b3edbab74341d4b351084a96f5daa3
 
 router.get('/', requireAuth, scopeTasksResponse, listTasks);
 

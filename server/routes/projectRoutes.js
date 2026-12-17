@@ -8,6 +8,7 @@ import {
 
 import {
   listProjects,
+  getProject,
   saveProject,
   deleteProject,
 } from '../controllers/projectController.js';
@@ -52,6 +53,7 @@ function attachActorMetadata(req, _res, next) {
   return next();
 }
 
+<<<<<<< HEAD
 function scopeProjectsResponse(req, res, next) {
   const originalJson = res.json.bind(res);
   res.json = (body) => {
@@ -74,6 +76,10 @@ function scopeProjectsResponse(req, res, next) {
   };
   return next();
 }
+=======
+router.get('/', listProjects);
+router.get('/:id', getProject);
+>>>>>>> f1f1d60983b3edbab74341d4b351084a96f5daa3
 
 router.get('/', requireAuth, scopeProjectsResponse, listProjects);
 

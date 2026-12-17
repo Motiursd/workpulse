@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { ok, fail } from '../management.js';
+import { sendList } from '../listQuery.js';
 
 function withProject(task, projects) {
   return {
@@ -10,15 +11,20 @@ function withProject(task, projects) {
 
 export function listTasks(req, res) {
   const { tasks, projects } = req.app.locals;
+  const data = [...tasks.values()].map(task => withProject(task, projects));
+  return sendList(req, res, data, {
+    message: 'Tasks fetched',
+    search: ['title', 'description', 'project', 'assignee'],
+    filters: ['status', 'projectId', 'priority', 'assignee'],
+    sort: ['title', 'status', 'priority', 'project', 'assignee', 'dueDate', 'updatedAt']
+  });
+}
 
-  const { projectId, status } = req.query;
-
-  const data = [...tasks.values()]
-    .filter(t => !projectId || t.projectId === projectId)
-    .filter(t => !status || t.status === status)
-    .map(t => withProject(t, projects));
-
-  return ok(res, 'Tasks fetched', data);
+export function getTask(req, res) {
+  const { tasks, projects } = req.app.locals;
+  const task = tasks.get(req.params.id);
+  if (!task) return fail(res, 404, 'Task not found');
+  return ok(res, 'Task fetched', withProject(task, projects));
 }
 
 export function saveTask(req, res) {
