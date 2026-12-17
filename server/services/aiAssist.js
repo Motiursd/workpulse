@@ -1,7 +1,7 @@
 function fallback(reason, details = {}) {
   const baseReply =
     details.structuredReply ||
-    'AI is unavailable. Try listing the goal, next task, owner and deadline.';
+    '## WorkPulse AI Response\n- **Goal:** Clarify objective and scope\n- **Next Task:** Assign owner and deadline';
   return {
     reply: baseReply,
     fallback: true,
@@ -9,12 +9,47 @@ function fallback(reason, details = {}) {
   };
 }
 
+function resolveMode(mode, prompt = '') {
+  const normalizedMode = String(mode || '').trim().toLowerCase();
+  if (
+    normalizedMode === 'summarize_tasks' ||
+    normalizedMode === 'project_brief'
+  ) {
+    return normalizedMode;
+  }
+
+  const text = String(prompt || '').toLowerCase();
+  if (
+    text.includes('project brief') ||
+    text.includes('brief') ||
+    text.includes('scope') ||
+    text.includes('milestone')
+  ) {
+    return 'project_brief';
+  }
+
+  if (
+    text.includes('summarize') ||
+    text.includes('summary') ||
+    text.includes('sprint') ||
+    text.includes('blocker') ||
+    text.includes('break down') ||
+    text.includes('subtask') ||
+    text.includes('risk') ||
+    text.includes('edge case')
+  ) {
+    return 'summarize_tasks';
+  }
+
+  return normalizedMode || 'general';
+}
+
 function buildSystemInstruction(mode) {
   if (mode === 'summarize_tasks') {
     return [
       'You are WorkPulse AI Assistant.',
-      'Summarize the provided tasks clearly and concisely.',
-      'Use markdown headings or bullet points for: Overview, In Progress / Completed, Blockers & Risks, and Next Action Items.',
+      'Summarize or break down tasks, sprint status, or risks/edge cases clearly and concisely.',
+      'Use markdown headings or bullet points for: Overview, Key Breakdown / Status, Risks & Blockers, and Next Action Items.',
       'Be accurate to the given input and do not invent tasks or owners.',
     ].join(' ');
   }
@@ -65,39 +100,82 @@ function buildUserPrompt({ prompt, context, mode, tasks, project }) {
 }
 
 function buildStructuredFallbackReply({ prompt, mode, tasks, project }) {
-  if (mode === 'project_brief') {
+  const cleanPrompt = String(prompt || '').trim() || 'Workspace assistance request';
+  const lower = cleanPrompt.toLowerCase();
+  const effectiveMode = resolveMode(mode, cleanPrompt);
+
+  if (effectiveMode === 'project_brief') {
     const projectName =
       (typeof project === 'object' && (project?.name || project?.title)) ||
-      'Project Brief Draft';
+      'Structured Project Brief';
     return [
       `## ${projectName}`,
-      '### 1. Objective & Summary',
-      prompt,
-      '### 2. Scope & Key Deliverables',
-      '- Define core requirements, owners, and acceptance criteria',
-      '- Build and verify primary workflows end-to-end',
+      '### 1. Project Objective',
+      `- ${cleanPrompt}`,
+      '### 2. Scope & Deliverables',
+      '- Define core user flows, role permissions, and acceptance criteria',
+      '- Implement frontend UI & backend API endpoints with validation and error handling',
+      '- Add automated/manual test coverage and deployment verification',
       '### 3. Risks & Next Steps',
-      '- Confirm timeline, dependencies, and immediate next task',
+      '- Verify environment variables, auth/CORS rules, and edge cases',
+      '- Assign task owners, set target deadlines, and kick off milestone 1',
     ].join('\n');
   }
 
-  if (mode === 'summarize_tasks' || (Array.isArray(tasks) && tasks.length > 0)) {
-    const lines = ['## Task Summary'];
+  if (lower.includes('break down') || lower.includes('subtask')) {
+    return [
+      '## Actionable Task Breakdown',
+      `- **Target:** ${cleanPrompt}`,
+      '### Frontend Tasks',
+      '- Build/update UI components, form/input states, and loading/error/empty views',
+      '- Wire API service calls and verify responsive layout across screens',
+      '### Backend & QA Tasks',
+      '- Validate request payload, auth/permissions, and structured response format',
+      '- Test edge cases, error responses, and end-to-end integration',
+    ].join('\n');
+  }
+
+  if (lower.includes('risk') || lower.includes('edge case')) {
+    return [
+      '## Key Risks & Edge Cases',
+      `- **Scope:** ${cleanPrompt}`,
+      '### Edge Cases & Validation',
+      '- Empty, whitespace-only, or overly long inputs and missing required fields',
+      '- Unauthorized access, expired tokens, or invalid/malformed payloads',
+      '### Failure Points & Mitigation',
+      '- Network timeouts, 4xx/5xx API errors, or unexpected non-JSON responses',
+      '- Ensure clear user feedback, safe fallbacks, and proper logging',
+    ].join('\n');
+  }
+
+  if (effectiveMode === 'summarize_tasks' || (Array.isArray(tasks) && tasks.length > 0)) {
+    const lines = ['## Sprint & Task Summary'];
     if (Array.isArray(tasks) && tasks.length > 0) {
-      lines.push(`- Total items reviewed: ${tasks.length}`);
+      lines.push(`- **Total Items Reviewed:** ${tasks.length}`);
       tasks.slice(0, 10).forEach((t, i) => {
         const label =
           typeof t === 'string'
             ? t
-            : `${t?.title || t?.name || 'Task'}${t?.status ? ` (${t.status})` : ''}`;
+            : `${t?.title || t?.name || 'Task'}${t?.status ? ` (${t.status})` : ''}${
+                t?.assignee ? ` — ${t.assignee}` : ''
+              }`;
         lines.push(`  - ${i + 1}. ${label}`);
       });
+    } else {
+      lines.push('- **Completed / In Progress:** Core workflows active; review open sprint items');
+      lines.push('- **Blockers & Risks:** Check pending dependencies, API/env configs, and open bugs');
     }
-    lines.push('### Focus & Next Steps', `- ${prompt}`);
+    lines.push('### Next Priorities');
+    lines.push(`- ${cleanPrompt}`);
+    lines.push('- Confirm owners, resolve top blockers first, and update task statuses');
     return lines.join('\n');
   }
 
-  return 'AI is unavailable. Try listing the goal, next task, owner and deadline.';
+  return [
+    '## WorkPulse AI Summary',
+    `- **Goal:** ${cleanPrompt}`,
+    '- **Next Task:** Break the goal into concrete steps, assign an owner, and set a deadline',
+  ].join('\n');
 }
 
 export async function getAssistance(
@@ -107,9 +185,11 @@ export async function getAssistance(
   const key = env.AI_API_KEY?.trim();
   const model = env.AI_MODEL?.trim();
   const endpoint = env.AI_API_URL?.trim();
+  const effectiveMode = resolveMode(mode, prompt);
+
   const structuredReply = buildStructuredFallbackReply({
     prompt,
-    mode,
+    mode: effectiveMode,
     tasks,
     project,
   });
@@ -146,10 +226,16 @@ export async function getAssistance(
       body: JSON.stringify({
         model,
         messages: [
-          { role: 'system', content: buildSystemInstruction(mode) },
+          { role: 'system', content: buildSystemInstruction(effectiveMode) },
           {
             role: 'user',
-            content: buildUserPrompt({ prompt, context, mode, tasks, project }),
+            content: buildUserPrompt({
+              prompt,
+              context,
+              mode: effectiveMode,
+              tasks,
+              project,
+            }),
           },
         ],
       }),

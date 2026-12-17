@@ -11,6 +11,7 @@ export default function AIAssistantModal({
 }) {
   const { showToast } = useToast();
   const [prompt, setPrompt] = useState('');
+  const [selectedMode, setSelectedMode] = useState('general');
   const [responseText, setResponseText] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -26,8 +27,9 @@ export default function AIAssistantModal({
 
   if (!isOpen) return null;
 
-  const handleSelectTemplate = (templatePrompt) => {
-    setPrompt(templatePrompt);
+  const handleSelectTemplate = (tpl) => {
+    setPrompt(tpl.prompt);
+    setSelectedMode(tpl.mode || 'general');
     setErrorMsg('');
   };
 
@@ -37,7 +39,11 @@ export default function AIAssistantModal({
     setLoading(true);
 
     try {
-      const result = await generateAIAssistance({ prompt, contextTitle });
+      const result = await generateAIAssistance({
+        prompt,
+        contextTitle,
+        mode: selectedMode,
+      });
       setResponseText(result.text);
       showToast(
         result.source === 'backend'
@@ -136,7 +142,7 @@ export default function AIAssistantModal({
               key={tpl.id}
               type="button"
               disabled={loading}
-              onClick={() => handleSelectTemplate(tpl.prompt)}
+              onClick={() => handleSelectTemplate(tpl)}
               style={{
                 padding: '6px 12px',
                 borderRadius: '999px',
@@ -158,7 +164,10 @@ export default function AIAssistantModal({
           <textarea
             rows={3}
             value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
+            onChange={(e) => {
+              setPrompt(e.target.value);
+              if (selectedMode !== 'general') setSelectedMode('general');
+            }}
             placeholder="Ask for task breakdowns, sprint summaries, or edge cases..."
             disabled={loading}
             style={{
