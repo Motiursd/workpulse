@@ -295,19 +295,19 @@ if (clientUrl && !process.env.CORS_ORIGINS) {
 app.use(
   cors({
     origin(origin, callback) {
-<<<<<<< HEAD
+
       if (!origin || allowedOrigins.includes(origin)) {
         return callback(null, true);
       }
       const err = new Error(`Origin ${origin} is not allowed by CORS policy.`);
       err.status = 403;
       return callback(err);
-=======
+
       return callback(
         null,
         !origin || allowedOrigins.includes(origin)
       );
->>>>>>> f1f1d60983b3edbab74341d4b351084a96f5daa3
+ f1f1d60983b3edbab74341d4b351084a96f5daa3
     },
     credentials: true,
   })
@@ -800,8 +800,7 @@ app.use((err, _req, res, _next) => {
   return app;
 }
 
-<<<<<<< HEAD
-export default app;
-=======
+
+export default async function createServer(clientUrl, options = {}) {
 export default createApp();
->>>>>>> f1f1d60983b3edbab74341d4b351084a96f5daa3
+f1f1d60983b3edbab74341d4b351084a96f5daa3
