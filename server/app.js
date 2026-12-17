@@ -799,8 +799,8 @@ app.use((err, _req, res, _next) => {
 
   return app;
 }
-
-
 export default async function createServer(clientUrl, options = {}) {
-export default createApp();
-f1f1d60983b3edbab74341d4b351084a96f5daa3
+  return createApp({ clientUrl, ...options });
+}
+
+
