@@ -24,6 +24,9 @@ const router = Router();
 const ALLOWED_PRIORITIES = ['Low', 'Medium', 'High'];
 const ALLOWED_STATUSES = ['Todo', 'In Progress', 'Completed'];
 
+const isValidProgress = (v) =>
+  v === undefined || v === null || (Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 100);
+
 const createCheck = validate(
   {
     title: text(180),
@@ -31,7 +34,9 @@ const createCheck = validate(
     project: (v) => text(150)(v) && v.length > 0,
     description: text(2000),
     assignee: text(120),
+    startDate: date,
     dueDate: date,
+    progressPercent: isValidProgress,
     priority: (v) => ALLOWED_PRIORITIES.includes(v),
     status: (v) => ALLOWED_STATUSES.includes(v),
   },
@@ -45,7 +50,9 @@ const patchCheck = validate(
     project: (v) => text(150)(v) && v.length > 0,
     description: text(2000),
     assignee: text(120),
+    startDate: date,
     dueDate: date,
+    progressPercent: isValidProgress,
     priority: (v) => ALLOWED_PRIORITIES.includes(v),
     status: (v) => ALLOWED_STATUSES.includes(v),
   },
@@ -156,10 +163,27 @@ function validateTaskId(req, _res, next) {
   return next();
 }
 
+function validateDateRange(req, _res, next) {
+  const startRaw = req.body?.startDate ?? req.body?.start_date;
+  const dueRaw = req.body?.dueDate ?? req.body?.due_date;
+  if (startRaw && dueRaw) {
+    const startMs = Date.parse(startRaw);
+    const dueMs = Date.parse(dueRaw);
+    if (!Number.isNaN(startMs) && !Number.isNaN(dueMs) && dueMs < startMs) {
+      const err = new Error('dueDate cannot be earlier than startDate.');
+      err.status = 400;
+      return next(err);
+    }
+  }
+  return next();
+}
+
 router.get('/', requireAuth, normalizeTaskQuery, listTasks);
+router.get('/timeline', requireAuth, normalizeTaskQuery, listTasks);
 router.get('/:id', requireAuth, validateTaskId, getTask);
-router.post('/', requireAuth, requireAdmin, attachTaskActorMetadata, createCheck, saveTask);
-router.patch('/:id', requireAuth, requireAdmin, validateTaskId, patchCheck, saveTask);
+router.post('/', requireAuth, requireAdmin, attachTaskActorMetadata, validateDateRange, createCheck, saveTask);
+router.patch('/:id', requireAuth, requireAdmin, validateTaskId, validateDateRange, patchCheck, saveTask);
+router.patch('/:id/dates', requireAuth, requireAdmin, validateTaskId, validateDateRange, patchCheck, saveTask);
 router.delete('/:id', requireAuth, requireAdmin, validateTaskId, deleteTask);
 
 export default router;
