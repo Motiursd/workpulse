@@ -78,6 +78,12 @@ const buildEmptyTaskForm = (
 
 const statusOrder = ["Todo", "In Progress", "Completed"];
 
+const KANBAN_COLUMNS = [
+  { key: "Todo", label: "Todo", accent: "#64748b" },
+  { key: "In Progress", label: "In Progress", accent: "#2563eb" },
+  { key: "Completed", label: "Completed", accent: "#16a34a" },
+];
+
 const PRIORITY_RANK = {
   high: 3,
   medium: 2,
@@ -89,6 +95,56 @@ const PRIORITY_STYLES = {
   Medium: { bg: "#fffbeb", color: "#b45309", border: "#fde68a" },
   Low: { bg: "#f1f5f9", color: "#475569", border: "#cbd5e1" },
 };
+
+function normalizeBoardStatus(status) {
+  const s = String(status || "").trim().toLowerCase();
+  if (s === "completed" || s === "done" || s === "shipped") return "Completed";
+  if (s === "in progress" || s === "in-progress" || s === "doing" || s === "review") {
+    return "In Progress";
+  }
+  return "Todo";
+}
+
+function getDueState(task) {
+  const normalized = normalizeBoardStatus(task?.status);
+  if (normalized === "Completed") return null;
+  if (!task?.dueDate) return null;
+  const parsed = new Date(task.dueDate);
+  if (Number.isNaN(parsed.getTime())) return null;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const diffDays = Math.ceil((parsed - today) / (1000 * 60 * 60 * 24));
+  if (diffDays < 0) {
+    return {
+      text: `Overdue (${Math.abs(diffDays)}d)`,
+      bg: "#fef2f2",
+      color: "#b91c1c",
+      border: "#fecaca",
+    };
+  }
+  if (diffDays === 0) {
+    return {
+      text: "Due Today",
+      bg: "#fffbeb",
+      color: "#b45309",
+      border: "#fde68a",
+    };
+  }
+  if (diffDays <= 3) {
+    return {
+      text: `In ${diffDays}d`,
+      bg: "#fff7ed",
+      color: "#c2410c",
+      border: "#fed7aa",
+    };
+  }
+  return {
+    text: `In ${diffDays}d`,
+    bg: "#eff6ff",
+    color: "#1d4ed8",
+    border: "#bfdbfe",
+  };
+}
 
 function matchesStatusFilter(taskStatus, filterValue) {
   const f = String(filterValue || "all").toLowerCase();
@@ -148,6 +204,10 @@ const Tasks = () => {
     };
   }, [projects, primaryProjectName]);
 
+  const [viewMode, setViewMode] = useState("board");
+  const [draggedTaskId, setDraggedTaskId] = useState(null);
+  const [dragOverColumn, setDragOverColumn] = useState(null);
+  const [updatingStatusId, setUpdatingStatusId] = useState(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [priorityFilter, setPriorityFilter] = useState("all");
@@ -232,16 +292,16 @@ const Tasks = () => {
     }
   };
 
-  const handleCycleStatus = async (task) => {
+  const applyTaskStatus = async (task, nextStatus) => {
     if (!task) return;
     if (!isAdmin) {
       showToast("Only Admin can change task status.", "error");
       return;
     }
-    const currentIndex = statusOrder.indexOf(task.status);
-    const nextStatus = statusOrder[(currentIndex + 1) % statusOrder.length];
+    if (normalizeBoardStatus(task.status) === nextStatus) return;
 
     setLocalError(null);
+    setUpdatingStatusId(task.id);
 
     try {
       await changeTaskStatus(task.id, nextStatus);
@@ -250,7 +310,53 @@ const Tasks = () => {
       const msg = err?.message || "Failed to update task status.";
       setLocalError(msg);
       showToast(msg, "error");
+    } finally {
+      setUpdatingStatusId(null);
     }
+  };
+
+  const handleCycleStatus = async (task) => {
+    if (!task) return;
+    const currentNormalized = normalizeBoardStatus(task.status);
+    const currentIndex = statusOrder.indexOf(currentNormalized);
+    const nextStatus = statusOrder[(currentIndex + 1) % statusOrder.length];
+    await applyTaskStatus(task, nextStatus);
+  };
+
+  const handleDragStart = (e, task) => {
+    if (!isAdmin || !task) return;
+    setDraggedTaskId(task.id);
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", String(task.id));
+  };
+
+  const handleDragOverColumn = (e, columnKey) => {
+    if (!isAdmin) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    if (dragOverColumn !== columnKey) {
+      setDragOverColumn(columnKey);
+    }
+  };
+
+  const handleDropOnColumn = async (e, columnKey) => {
+    e.preventDefault();
+    const rawId = e.dataTransfer.getData("text/plain");
+    const targetId = draggedTaskId ?? rawId;
+    setDraggedTaskId(null);
+    setDragOverColumn(null);
+
+    if (!isAdmin || targetId === null || targetId === undefined) return;
+    const draggedTask = filteredTasks.find(
+      (t) => String(t.id) === String(targetId)
+    );
+    if (!draggedTask) return;
+    await applyTaskStatus(draggedTask, columnKey);
+  };
+
+  const handleDragEnd = () => {
+    setDraggedTaskId(null);
+    setDragOverColumn(null);
   };
 
   const requestDeleteTask = (task) => {
@@ -340,24 +446,38 @@ const Tasks = () => {
     resolveTaskProjectName,
   ]);
 
+  const groupedTasks = useMemo(() => {
+    const buckets = {
+      Todo: [],
+      "In Progress": [],
+      Completed: [],
+    };
+    filteredTasks.forEach((task) => {
+      const bucketKey = normalizeBoardStatus(task.status);
+      buckets[bucketKey].push(task);
+    });
+    return buckets;
+  }, [filteredTasks]);
+
   const stats = useMemo(() => {
     return {
       total: roleScopedTasks.length,
       todo: roleScopedTasks.filter(
-        (t) => String(t.status).toLowerCase() === "todo"
+        (t) => normalizeBoardStatus(t.status) === "Todo"
       ).length,
       inProgress: roleScopedTasks.filter(
-        (t) => String(t.status).toLowerCase() === "in progress"
+        (t) => normalizeBoardStatus(t.status) === "In Progress"
       ).length,
       completed: roleScopedTasks.filter(
-        (t) => String(t.status).toLowerCase() === "completed"
+        (t) => normalizeBoardStatus(t.status) === "Completed"
       ).length,
     };
   }, [roleScopedTasks]);
 
   const getStatusBadgeClass = (status) => {
-    if (status === "Completed") return "status-completed";
-    if (status === "In Progress") return "status-progress";
+    const normalized = normalizeBoardStatus(status);
+    if (normalized === "Completed") return "status-completed";
+    if (normalized === "In Progress") return "status-progress";
     return "";
   };
 
@@ -384,11 +504,27 @@ const Tasks = () => {
           <h1>{isAdmin ? "Tasks" : "My Tasks"}</h1>
           <p className="dashboard-subtitle">
             {isAdmin
-              ? "Assign tasks, update execution status, and filter by priority or progress."
+              ? "Drag cards across Kanban columns, manage priorities and deadlines, or switch to list view."
               : "Live view of tasks assigned to your account."}
           </p>
         </div>
         <div className="dashboard-actions">
+          <div style={{ display: "inline-flex", gap: "6px" }}>
+            <button
+              type="button"
+              className={viewMode === "board" ? "btn-primary" : "btn-secondary"}
+              onClick={() => setViewMode("board")}
+            >
+              Kanban Board
+            </button>
+            <button
+              type="button"
+              className={viewMode === "list" ? "btn-primary" : "btn-secondary"}
+              onClick={() => setViewMode("list")}
+            >
+              List View
+            </button>
+          </div>
           {isAdmin && (
             <button
               type="button"
@@ -665,20 +801,265 @@ const Tasks = () => {
           onReset={handleResetFilters}
         />
 
-        <div className="project-list" style={{ marginTop: "16px" }}>
-          {loading && roleScopedTasks.length === 0 ? (
-            <p className="dashboard-subtitle">Loading tasks...</p>
-          ) : filteredTasks.length === 0 ? (
-            <p className="dashboard-subtitle">
-              {isAdmin
-                ? "No matching tasks found."
-                : "No tasks are assigned to your account yet."}
-            </p>
-          ) : (
-            filteredTasks.map((task, idx) => {
+        {loading && roleScopedTasks.length === 0 ? (
+          <p className="dashboard-subtitle" style={{ marginTop: "16px" }}>
+            Loading tasks...
+          </p>
+        ) : filteredTasks.length === 0 ? (
+          <p className="dashboard-subtitle" style={{ marginTop: "16px" }}>
+            {isAdmin
+              ? "No matching tasks found."
+              : "No tasks are assigned to your account yet."}
+          </p>
+        ) : viewMode === "board" ? (
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(270px, 1fr))",
+              gap: "16px",
+              marginTop: "18px",
+              alignItems: "start",
+            }}
+          >
+            {KANBAN_COLUMNS.map((col) => {
+              const items = groupedTasks[col.key] || [];
+              const isDropTarget = dragOverColumn === col.key;
+
+              return (
+                <div
+                  key={col.key}
+                  onDragOver={(e) => handleDragOverColumn(e, col.key)}
+                  onDragLeave={() => setDragOverColumn(null)}
+                  onDrop={(e) => handleDropOnColumn(e, col.key)}
+                  style={{
+                    backgroundColor: isDropTarget ? "#eff6ff" : "#f8fafc",
+                    border: isDropTarget
+                      ? `2px dashed ${col.accent}`
+                      : "1px solid #e2e8f0",
+                    borderRadius: "12px",
+                    padding: "12px",
+                    minHeight: "340px",
+                    transition: "all 0.15s ease",
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      marginBottom: "12px",
+                      paddingBottom: "8px",
+                      borderBottom: `2px solid ${col.accent}`,
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: "13px",
+                        fontWeight: 700,
+                        color: "#0f172a",
+                      }}
+                    >
+                      {col.label}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: "12px",
+                        fontWeight: 700,
+                        padding: "2px 8px",
+                        borderRadius: "999px",
+                        backgroundColor: "#ffffff",
+                        border: "1px solid #cbd5e1",
+                        color: "#334155",
+                      }}
+                    >
+                      {items.length}
+                    </span>
+                  </div>
+
+                  <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                    {items.length === 0 ? (
+                      <div
+                        style={{
+                          padding: "24px 12px",
+                          textAlign: "center",
+                          fontSize: "12px",
+                          color: "#94a3b8",
+                          border: "1px dashed #cbd5e1",
+                          borderRadius: "8px",
+                        }}
+                      >
+                        Drop task here
+                      </div>
+                    ) : (
+                      items.map((task, idx) => {
+                        const priorityLabel = task.priority || "Medium";
+                        const pStyle =
+                          PRIORITY_STYLES[priorityLabel] || PRIORITY_STYLES.Medium;
+                        const projectLabel = resolveTaskProjectName(task.project);
+                        const dueState = getDueState(task);
+                        const isDragging = String(draggedTaskId) === String(task.id);
+                        const isUpdating = updatingStatusId === task.id;
+
+                        return (
+                          <div
+                            key={task.id ?? idx}
+                            draggable={isAdmin && !isUpdating}
+                            onDragStart={(e) => handleDragStart(e, task)}
+                            onDragEnd={handleDragEnd}
+                            style={{
+                              backgroundColor: "#ffffff",
+                              border: "1px solid #e2e8f0",
+                              borderRadius: "10px",
+                              padding: prefs.compactCards ? "10px" : "12px",
+                              boxShadow: "0 1px 3px rgba(15, 23, 42, 0.06)",
+                              opacity: isDragging || isUpdating ? 0.65 : 1,
+                              cursor: isAdmin ? "grab" : "default",
+                            }}
+                          >
+                            <div
+                              style={{
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                gap: "6px",
+                                flexWrap: "wrap",
+                                marginBottom: "8px",
+                              }}
+                            >
+                              <span
+                                style={{
+                                  fontSize: "11px",
+                                  fontWeight: 700,
+                                  padding: "2px 8px",
+                                  borderRadius: "999px",
+                                  backgroundColor: pStyle.bg,
+                                  color: pStyle.color,
+                                  border: `1px solid ${pStyle.border}`,
+                                }}
+                              >
+                                {priorityLabel}
+                              </span>
+
+                              {dueState && (
+                                <span
+                                  style={{
+                                    fontSize: "11px",
+                                    fontWeight: 600,
+                                    padding: "2px 8px",
+                                    borderRadius: "999px",
+                                    backgroundColor: dueState.bg,
+                                    color: dueState.color,
+                                    border: `1px solid ${dueState.border}`,
+                                  }}
+                                >
+                                  {dueState.text}
+                                </span>
+                              )}
+                            </div>
+
+                            <h4
+                              style={{
+                                margin: "0 0 6px",
+                                fontSize: "14px",
+                                fontWeight: 700,
+                                color: "#0f172a",
+                              }}
+                            >
+                              {task.title || "Untitled Task"}
+                            </h4>
+
+                            <div
+                              style={{
+                                fontSize: "12px",
+                                color: "#64748b",
+                                marginBottom: "10px",
+                              }}
+                            >
+                              <div>{projectLabel}</div>
+                              <div>
+                                Assignee:{" "}
+                                <strong style={{ color: "#334155" }}>
+                                  {task.assignee || "Unassigned"}
+                                </strong>
+                              </div>
+                              {task.dueDate && <div>Due: {task.dueDate}</div>}
+                            </div>
+
+                            <div
+                              style={{
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                gap: "6px",
+                                flexWrap: "wrap",
+                                paddingTop: "8px",
+                                borderTop: "1px solid #f1f5f9",
+                              }}
+                            >
+                              {isAdmin ? (
+                                <select
+                                  value={normalizeBoardStatus(task.status)}
+                                  disabled={isUpdating}
+                                  onChange={(e) =>
+                                    applyTaskStatus(task, e.target.value)
+                                  }
+                                  style={{
+                                    fontSize: "11px",
+                                    padding: "4px 6px",
+                                    borderRadius: "6px",
+                                    border: "1px solid #cbd5e1",
+                                    backgroundColor: "#f8fafc",
+                                    color: "#0f172a",
+                                  }}
+                                >
+                                  <option value="Todo">Todo</option>
+                                  <option value="In Progress">In Progress</option>
+                                  <option value="Completed">Completed</option>
+                                </select>
+                              ) : (
+                                <span
+                                  className={`status-badge ${getStatusBadgeClass(
+                                    task.status
+                                  )}`}
+                                >
+                                  {normalizeBoardStatus(task.status)}
+                                </span>
+                              )}
+
+                              {isAdmin && (
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  disabled={deletingId === task.id}
+                                  onClick={() => requestDeleteTask(task)}
+                                  style={{
+                                    color: "#dc2626",
+                                    borderColor: "#fecaca",
+                                    padding: "4px 8px",
+                                    fontSize: "11px",
+                                  }}
+                                >
+                                  {deletingId === task.id ? "..." : "Delete"}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="project-list" style={{ marginTop: "16px" }}>
+            {filteredTasks.map((task, idx) => {
               const priorityLabel = task.priority || "Medium";
-              const pStyle = PRIORITY_STYLES[priorityLabel] || PRIORITY_STYLES.Medium;
+              const pStyle =
+                PRIORITY_STYLES[priorityLabel] || PRIORITY_STYLES.Medium;
               const projectLabel = resolveTaskProjectName(task.project);
+              const dueState = getDueState(task);
 
               return (
                 <div
@@ -719,6 +1100,22 @@ const Tasks = () => {
                       {priorityLabel}
                     </span>
 
+                    {dueState && (
+                      <span
+                        style={{
+                          fontSize: "11px",
+                          fontWeight: 600,
+                          padding: "3px 8px",
+                          borderRadius: "999px",
+                          backgroundColor: dueState.bg,
+                          color: dueState.color,
+                          border: `1px solid ${dueState.border}`,
+                        }}
+                      >
+                        {dueState.text}
+                      </span>
+                    )}
+
                     {isAdmin ? (
                       <button
                         type="button"
@@ -728,7 +1125,7 @@ const Tasks = () => {
                         style={{ cursor: "pointer", border: "none" }}
                         onClick={() => handleCycleStatus(task)}
                       >
-                        {task.status || "Todo"}
+                        {normalizeBoardStatus(task.status)}
                       </button>
                     ) : (
                       <span
@@ -736,7 +1133,7 @@ const Tasks = () => {
                           task.status
                         )}`}
                       >
-                        {task.status || "Todo"}
+                        {normalizeBoardStatus(task.status)}
                       </span>
                     )}
 
@@ -754,9 +1151,9 @@ const Tasks = () => {
                   </div>
                 </div>
               );
-            })
-          )}
-        </div>
+            })}
+          </div>
+        )}
       </div>
 
       {isAdmin && (

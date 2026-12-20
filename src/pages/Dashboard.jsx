@@ -2,6 +2,7 @@ import React, { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { useApp } from "../context/AppContext";
+import AnalyticsSummary from "../components/AnalyticsSummary";
 import "../styles/dashboard.css";
 
 const API_BASE = import.meta.env.VITE_API_URL || "";
@@ -19,6 +20,35 @@ function matchesCurrentUser(item, user) {
   if (email && itemEmail && itemEmail === email) return true;
   if (name && itemAssignee && itemAssignee === name) return true;
   return false;
+}
+
+function normalizeStatus(task) {
+  const st = String(task?.status || "").toLowerCase();
+  if (task?.completed || st === "completed" || st === "done" || st === "shipped") {
+    return "completed";
+  }
+  if (st === "review" || st === "in-review" || st === "in review") {
+    return "review";
+  }
+  if (st === "in-progress" || st === "in progress" || st === "doing") {
+    return "in-progress";
+  }
+  return "todo";
+}
+
+function getDeadlineBadge(dueDate) {
+  if (!dueDate) return null;
+  const parsed = new Date(dueDate);
+  if (Number.isNaN(parsed.getTime())) return null;
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const diffDays = Math.ceil((parsed - today) / (1000 * 60 * 60 * 24));
+
+  if (diffDays < 0) return { text: `Overdue (${Math.abs(diffDays)}d)`, bg: "#fee2e2", color: "#b91c1c" };
+  if (diffDays === 0) return { text: "Due Today", bg: "#fef3c7", color: "#b45309" };
+  if (diffDays <= 3) return { text: `In ${diffDays}d`, bg: "#ffedd5", color: "#c2410c" };
+  return { text: `In ${diffDays}d`, bg: "#e0f2fe", color: "#0369a1" };
 }
 
 const Dashboard = () => {
@@ -85,99 +115,51 @@ const Dashboard = () => {
   const visibleActivities = useMemo(() => {
     const logs = Array.isArray(activityLogs) ? activityLogs : [];
     if (isAdmin) return logs.slice(0, 8);
-    return logs
-      .filter((log) => matchesCurrentUser(log, user))
-      .slice(0, 6);
+    return logs.filter((log) => matchesCurrentUser(log, user)).slice(0, 6);
   }, [activityLogs, isAdmin, user]);
 
-  const stats = useMemo(() => {
-    const totalProjectsCount = visibleProjects.length;
-    const totalTasks = visibleTasks.length;
-    const completedTasks = visibleTasks.filter((t) => {
-      const st = String(t?.status || "").toLowerCase();
-      return (
-        st === "completed" ||
-        st === "done" ||
-        st === "shipped" ||
-        Boolean(t?.completed)
-      );
-    }).length;
-    const pendingTasks = Math.max(0, totalTasks - completedTasks);
-    const completionPct =
-      totalTasks > 0 ? ((completedTasks / totalTasks) * 100).toFixed(1) : "0.0";
+  // Productivity Charts Data
+  const chartData = useMemo(() => {
+    const counts = { todo: 0, "in-progress": 0, review: 0, completed: 0 };
+    const priorities = { high: 0, medium: 0, low: 0 };
 
-    if (isAdmin) {
-      return [
-        {
-          id: "projects",
-          label: "Total Workspace Projects",
-          value: totalProjectsCount,
-          trend: "All team projects",
-          color: "blue",
-        },
-        {
-          id: "tasks",
-          label: "Total Workspace Tasks",
-          value: totalTasks,
-          trend: `${completedTasks} completed`,
-          color: "indigo",
-        },
-        {
-          id: "pending",
-          label: "Pending Tasks",
-          value: pendingTasks,
-          trend: `${completionPct}% completed`,
-          color: "amber",
-        },
-        {
-          id: "online-members",
-          label: "Online Members",
-          value: typeof onlineMembersCount === "number" ? onlineMembersCount : 0,
-          trend: `${typeof onlineCount === "number" ? onlineCount : 0} total online now`,
-          color: "green",
-        },
-      ];
-    }
+    visibleTasks.forEach((t) => {
+      counts[normalizeStatus(t)] += 1;
+      const p = String(t?.priority || "medium").toLowerCase();
+      if (p.includes("high") || p.includes("urgent")) priorities.high += 1;
+      else if (p.includes("low")) priorities.low += 1;
+      else priorities.medium += 1;
+    });
 
-    return [
-      {
-        id: "my-projects",
-        label: "My Assigned Projects",
-        value: totalProjectsCount,
-        trend: "Personal scope",
-        color: "blue",
-      },
-      {
-        id: "my-tasks",
-        label: "My Assigned Tasks",
-        value: totalTasks,
-        trend: `${pendingTasks} pending`,
-        color: "indigo",
-      },
-      {
-        id: "my-completed",
-        label: "My Completed Tasks",
-        value: completedTasks,
-        trend: `${completionPct}% done`,
-        color: "green",
-      },
-      {
-        id: "my-status",
-        label: "My Presence Status",
-        value: isAuthenticated ? "Online" : "Offline",
-        trend: user?.email || "Member session",
-        color: "amber",
-      },
-    ];
-  }, [
-    visibleProjects,
-    visibleTasks,
-    isAdmin,
-    onlineMembersCount,
-    onlineCount,
-    isAuthenticated,
-    user?.email,
-  ]);
+    const total = Math.max(1, visibleTasks.length);
+    return {
+      statusBars: [
+        { label: "To Do", count: counts.todo, pct: Math.round((counts.todo / total) * 100), color: "#64748b" },
+        { label: "In Progress", count: counts["in-progress"], pct: Math.round((counts["in-progress"] / total) * 100), color: "#2563eb" },
+        { label: "Review", count: counts.review, pct: Math.round((counts.review / total) * 100), color: "#d97706" },
+        { label: "Completed", count: counts.completed, pct: Math.round((counts.completed / total) * 100), color: "#16a34a" },
+      ],
+      priorityBars: [
+        { label: "High / Urgent", count: priorities.high, pct: Math.round((priorities.high / total) * 100), color: "#dc2626" },
+        { label: "Medium", count: priorities.medium, pct: Math.round((priorities.medium / total) * 100), color: "#d97706" },
+        { label: "Low", count: priorities.low, pct: Math.round((priorities.low / total) * 100), color: "#0ea5e9" },
+      ],
+    };
+  }, [visibleTasks]);
+
+  // Upcoming Deadlines (next 7 days or overdue, non-completed)
+  const upcomingDeadlines = useMemo(() => {
+    return visibleTasks
+      .filter((t) => normalizeStatus(t) !== "completed" && (t?.dueDate || t?.deadline))
+      .map((t) => ({
+        ...t,
+        _due: t.dueDate || t.deadline,
+        _time: new Date(t.dueDate || t.deadline).getTime(),
+      }))
+      .filter((t) => !Number.isNaN(t._time))
+      .sort((a, b) => a._time - b._time)
+      .slice(0, 5);
+  }, [visibleTasks]);
 
   const safeOnlineUsers = Array.isArray(onlineUsers) ? onlineUsers : [];
 
@@ -189,7 +171,7 @@ const Dashboard = () => {
           <p className="dashboard-subtitle">
             {isAuthenticated && user
               ? isAdmin
-                ? `Signed in as Admin (${user.name || user.email}) — Full team & live presence overview`
+                ? `Signed in as Admin (${user.name || user.email}) — Full team & live presence overview (${typeof onlineMembersCount === "number" ? onlineMembersCount : 0} members / ${typeof onlineCount === "number" ? onlineCount : 0} online)`
                 : `Signed in as Member (${user.name || user.email}) — Showing your assigned work only`
               : "Welcome to WorkPulse — sign in to manage your workspace"}
           </p>
@@ -198,7 +180,7 @@ const Dashboard = () => {
         <div className="dashboard-actions">
           <input
             type="text"
-            placeholder={isAdmin ? "Search all projects..." : "Search my projects..."}
+            placeholder={isAdmin ? "Search projects & tasks..." : "Search my work..."}
             value={searchQuery || ""}
             onChange={(e) => setSearchQuery?.(e.target.value)}
             style={{
@@ -224,18 +206,162 @@ const Dashboard = () => {
         </div>
       </div>
 
-      {/* KPI Cards */}
-      <div className="stats-grid">
-        {stats.map((item) => (
-          <div key={item.id} className={`stat-card stat-${item.color}`}>
-            <span className="stat-label">{item.label}</span>
-            <h2 className="stat-value">{item.value}</h2>
-            <span className="stat-trend">{item.trend}</span>
+      {/* Advanced KPI Overview */}
+      <AnalyticsSummary projects={visibleProjects} tasks={visibleTasks} />
+
+      {/* Productivity Charts + Upcoming Deadlines */}
+      <div
+        className="dashboard-main-grid dashboard-content-grid"
+        style={{ marginTop: "8px", marginBottom: "20px" }}
+      >
+        <div className="dashboard-card dashboard-panel">
+          <div className="card-header panel-header">
+            <h3>Productivity & Task Breakdown</h3>
+            <Link to="/tasks" className="view-all-link">
+              Open Board
+            </Link>
           </div>
-        ))}
+
+          <div style={{ display: "grid", gap: "14px", marginTop: "8px" }}>
+            {chartData.statusBars.map((bar) => (
+              <div key={bar.label}>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    marginBottom: "6px",
+                    color: "var(--text-primary, #1e293b)",
+                  }}
+                >
+                  <span>{bar.label}</span>
+                  <span>
+                    {bar.count} ({bar.pct}%)
+                  </span>
+                </div>
+                <div
+                  style={{
+                    height: "10px",
+                    width: "100%",
+                    borderRadius: "999px",
+                    backgroundColor: "#e2e8f0",
+                    overflow: "hidden",
+                  }}
+                >
+                  <div
+                    style={{
+                      height: "100%",
+                      width: `${bar.pct}%`,
+                      backgroundColor: bar.color,
+                      borderRadius: "999px",
+                      transition: "width 0.3s ease",
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div
+            style={{
+              marginTop: "18px",
+              paddingTop: "14px",
+              borderTop: "1px solid #e2e8f0",
+              display: "flex",
+              flexWrap: "wrap",
+              gap: "10px",
+            }}
+          >
+            {chartData.priorityBars.map((p) => (
+              <span
+                key={p.label}
+                style={{
+                  fontSize: "12px",
+                  fontWeight: 600,
+                  padding: "4px 10px",
+                  borderRadius: "999px",
+                  backgroundColor: "#f8fafc",
+                  border: `1px solid ${p.color}40`,
+                  color: p.color,
+                }}
+              >
+                {p.label}: {p.count}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        <div className="dashboard-card dashboard-panel">
+          <div className="card-header panel-header">
+            <h3>Upcoming Deadlines</h3>
+            <Link to="/tasks" className="view-all-link">
+              View tasks
+            </Link>
+          </div>
+          {upcomingDeadlines.length === 0 ? (
+            <p style={{ fontSize: "13px", color: "#64748b", margin: 0 }}>
+              No upcoming deadlines scheduled.
+            </p>
+          ) : (
+            <div style={{ display: "grid", gap: "10px" }}>
+              {upcomingDeadlines.map((task, idx) => {
+                const badge = getDeadlineBadge(task._due);
+                return (
+                  <div
+                    key={task?.id ?? idx}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: "10px",
+                      padding: "10px 12px",
+                      borderRadius: "8px",
+                      border: "1px solid #e2e8f0",
+                      backgroundColor: "#f8fafc",
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div
+                        style={{
+                          fontSize: "13px",
+                          fontWeight: 600,
+                          color: "#0f172a",
+                          whiteSpace: "nowrap",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                        }}
+                      >
+                        {task?.title || task?.name || "Untitled Task"}
+                      </div>
+                      <div style={{ fontSize: "11px", color: "#64748b", marginTop: "2px" }}>
+                        {task?.assignee || "Unassigned"} • Due {task._due}
+                      </div>
+                    </div>
+                    {badge && (
+                      <span
+                        style={{
+                          fontSize: "11px",
+                          fontWeight: 600,
+                          padding: "3px 8px",
+                          borderRadius: "999px",
+                          backgroundColor: badge.bg,
+                          color: badge.color,
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {badge.text}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* Admin gets full Online Users directory; Member gets personal session note */}
+      {/* Admin Online Users Directory / Member Session Note */}
       {isAdmin ? (
         <div
           className="dashboard-card"
