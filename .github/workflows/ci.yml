@@ -13,7 +13,7 @@ jobs:
         with:
           node-version: "20"
           cache: "npm"
-      - run: npm ci
+      - run: npm ci --legacy-peer-deps
       - run: npm test
       - run: npm run build
       - run: npm audit --omit=dev --audit-level=high
