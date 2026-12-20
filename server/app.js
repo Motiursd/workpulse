@@ -5,17 +5,41 @@ import { fileURLToPath } from 'url';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
-import { rateLimit } from 'express-rate-limit';
 import { OAuth2Client } from 'google-auth-library';
 import { query } from './db.js';
+import { runTransaction } from './tx.js';
 import { ensureWorkpulseSchema } from './workpulse-db.js';
 import projectRoutes from './routes/projectRoutes.js';
 import taskRoutes from './routes/taskRoutes.js';
 import teamRoutes from './routes/teamRoutes.js';
 import { jsonError } from './management.js';
-import { requestLogger, apiNotFound, errorHandler } from './middleware/http.js';
+import { apiNotFound, errorHandler } from './middleware/http.js';
+import {
+  createAuthLimiter,
+  createApiLimiter,
+  createWriteLimiter,
+} from './middleware/rateLimiters.js';
+import {
+  requestMonitor,
+  getMonitoringSnapshot,
+} from './middleware/monitoring.js';
+import {
+  verifySameOriginForCookieAuth,
+  sanitizePayload,
+  recordAuditLog,
+} from './middleware/securityGuards.js';
 import { aiRateLimit } from './middleware/aiRateLimit.js';
 import { validateAssist, createAssist } from './controllers/aiController.js';
+import {
+  normalizeEmail,
+  formatNameFromEmail,
+  hashToken,
+  generateSixDigitOtp,
+  hashPassword,
+  verifyPassword,
+  parseCookies,
+} from './utils/authTokens.js';
+import { buildOpenApiSpec } from './utils/openApiSpec.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -38,10 +62,6 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const OTP_TTL_MS = 5 * 60 * 1000;
 const RESET_TTL_MS = 15 * 60 * 1000;
 
-function normalizeEmail(email) {
-  return String(email || '').trim().toLowerCase();
-}
-
 function resolveRole(email, requestedRole = 'member') {
   const normalized = normalizeEmail(email);
   if (ADMIN_EMAILS.includes(normalized)) {
@@ -50,24 +70,6 @@ function resolveRole(email, requestedRole = 'member') {
   return String(requestedRole || '').trim().toLowerCase() === 'member'
     ? 'member'
     : 'member';
-}
-
-function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
-  const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
-  return `${salt}:${derived}`;
-}
-
-function verifyPassword(password, storedHash) {
-  if (!storedHash || !String(storedHash).includes(':')) return false;
-  const [salt, originalHex] = String(storedHash).split(':');
-  const derivedBuf = crypto.scryptSync(String(password), salt, 64);
-  const originalBuf = Buffer.from(originalHex, 'hex');
-  if (derivedBuf.length !== originalBuf.length) return false;
-  return crypto.timingSafeEqual(derivedBuf, originalBuf);
-}
-
-function hashToken(token) {
-  return crypto.createHash('sha256').update(String(token)).digest('hex');
 }
 
 function base64UrlEncode(input) {
@@ -122,37 +124,6 @@ function verifyToken(token, secret) {
   } catch {
     return null;
   }
-}
-
-function formatNameFromEmail(email) {
-  const rawName = String(email || '').split('@')[0] || 'WorkPulse Member';
-  return (
-    rawName
-      .replace(/[._-]+/g, ' ')
-      .replace(/\b\w/g, (ch) => ch.toUpperCase())
-      .trim() || 'WorkPulse Member'
-  );
-}
-
-function generateSixDigitOtp() {
-  return String(crypto.randomInt(100000, 1000000));
-}
-
-function parseCookies(req) {
-  const raw = req.headers?.cookie;
-  if (!raw || typeof raw !== 'string') return {};
-  return raw.split(';').reduce((acc, part) => {
-    const idx = part.indexOf('=');
-    if (idx === -1) return acc;
-    const key = part.slice(0, idx).trim();
-    const val = part.slice(idx + 1).trim();
-    try {
-      acc[key] = decodeURIComponent(val);
-    } catch {
-      acc[key] = val;
-    }
-    return acc;
-  }, {});
 }
 
 function setRefreshCookie(res, refreshToken) {
@@ -223,95 +194,6 @@ async function trySendEmailViaSmtp({ to, code, purpose }) {
   }
 }
 
-async function runSqlTransaction(queries) {
-  await query('BEGIN');
-  try {
-    const results = [];
-    for (const item of queries) {
-      const sql = typeof item === 'string' ? item : item.sql;
-      const params = typeof item === 'string' ? [] : item.params || [];
-      results.push(await query(sql, params));
-    }
-    await query('COMMIT');
-    return results;
-  } catch (err) {
-    await query('ROLLBACK').catch(() => {});
-    throw err;
-  }
-}
-
-function buildOpenApiSpec() {
-  return {
-    openapi: '3.0.3',
-    info: {
-      title: 'WorkPulse API',
-      version: '1.0.0',
-      description: 'RESTful API for WorkPulse project and team management.',
-    },
-    servers: [{ url: '/' }],
-    components: {
-      securitySchemes: {
-        bearerAuth: {
-          type: 'http',
-          scheme: 'bearer',
-          bearerFormat: 'JWT',
-        },
-      },
-    },
-    paths: {
-      '/api/health': {
-        get: { summary: 'Health check', responses: { 200: { description: 'OK' } } },
-      },
-      '/api/auth/register': {
-        post: { summary: 'Register with verified OTP', responses: { 201: { description: 'Created' } } },
-      },
-      '/api/auth/login': {
-        post: { summary: 'Sign in with email and password', responses: { 200: { description: 'OK' } } },
-      },
-      '/api/auth/forgot-password': {
-        post: { summary: 'Request password reset code', responses: { 200: { description: 'OK' } } },
-      },
-      '/api/auth/reset-password': {
-        post: { summary: 'Reset password using code', responses: { 200: { description: 'OK' } } },
-      },
-      '/api/auth/refresh': {
-        post: { summary: 'Rotate refresh token', responses: { 200: { description: 'OK' } } },
-      },
-      '/api/auth/logout': {
-        post: { summary: 'Revoke session and logout', responses: { 200: { description: 'OK' } } },
-      },
-      '/api/auth/me': {
-        get: {
-          summary: 'Get authenticated profile',
-          security: [{ bearerAuth: [] }],
-          responses: { 200: { description: 'OK' }, 401: { description: 'Unauthorized' } },
-        },
-      },
-      '/api/projects': {
-        get: {
-          summary: 'List projects (supports page, limit, search)',
-          security: [{ bearerAuth: [] }],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/api/tasks': {
-        get: {
-          summary: 'List tasks (supports page, limit, status, priority, search)',
-          security: [{ bearerAuth: [] }],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/api/team': {
-        get: {
-          summary: 'List team members',
-          security: [{ bearerAuth: [] }],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-    },
-  };
-}
-
 export function createApp(clientUrl, options = {}) {
   const app = express();
   const otpStore = new Map();
@@ -321,7 +203,7 @@ export function createApp(clientUrl, options = {}) {
   const { healthQuery = query, ...aiOptions } = options;
 
   app.set('trust proxy', 1);
-  app.use(requestLogger);
+  app.use(requestMonitor);
 
   app.use(
     helmet({
@@ -392,24 +274,12 @@ export function createApp(clientUrl, options = {}) {
 
   app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: true }));
+  app.use(sanitizePayload);
+  app.use(verifySameOriginForCookieAuth(allowedOrigins));
 
-  const authLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 60,
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: {
-      error: 'Too many authentication attempts. Please try again after 15 minutes.',
-    },
-  });
-
-  const apiLimiter = rateLimit({
-    windowMs: 60 * 1000,
-    max: 120,
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: { error: 'Too many requests. Please slow down and try again.' },
-  });
+  const authLimiter = createAuthLimiter();
+  const apiLimiter = createApiLimiter();
+  const writeLimiter = createWriteLimiter();
 
   app.use('/api/auth', authLimiter);
   app.use('/auth', authLimiter);
@@ -444,10 +314,12 @@ export function createApp(clientUrl, options = {}) {
       60 * 60 * 24 * 7
     );
 
-    await query(
-      `UPDATE users SET refresh_token = $1, last_login_at = NOW(), updated_at = NOW() WHERE id = $2`,
-      [hashToken(refreshToken), safeUser.id]
-    );
+    await runTransaction([
+      {
+        sql: `UPDATE users SET refresh_token = $1, last_login_at = NOW(), updated_at = NOW() WHERE id = $2`,
+        params: [hashToken(refreshToken), safeUser.id],
+      },
+    ]);
 
     return { user: safeUser, accessToken, refreshToken };
   }
@@ -515,7 +387,11 @@ export function createApp(clientUrl, options = {}) {
   app.get('/health', async (_req, res) => {
     try {
       await healthQuery('SELECT 1');
-      return res.json({ status: 'ok', database: 'connected' });
+      return res.json({
+        status: 'ok',
+        database: 'connected',
+        monitoring: getMonitoringSnapshot(),
+      });
     } catch (err) {
       return res
         .status(500)
@@ -526,7 +402,11 @@ export function createApp(clientUrl, options = {}) {
   app.get('/api/health', async (_req, res) => {
     try {
       await healthQuery('SELECT 1');
-      return res.json({ status: 'ok', database: 'connected' });
+      return res.json({
+        status: 'ok',
+        database: 'connected',
+        monitoring: getMonitoringSnapshot(),
+      });
     } catch (err) {
       return res
         .status(500)
@@ -728,6 +608,13 @@ export function createApp(clientUrl, options = {}) {
       }
 
       resetStore.set(email, { codeHash: hashToken(code), expiresAt });
+      recordAuditLog({
+        actorId: existingUser.id,
+        actorEmail: existingUser.email,
+        action: 'auth.forgot_password',
+        resourceType: 'user',
+        resourceId: existingUser.id,
+      });
       return res.json({
         ok: true,
         expiresInSeconds: 900,
@@ -763,19 +650,29 @@ export function createApp(clientUrl, options = {}) {
       }
 
       const passwordHash = hashPassword(newPassword);
-      const updated = await query(
-        `UPDATE users
-         SET password_hash = $1, refresh_token = NULL, updated_at = NOW()
-         WHERE LOWER(email) = $2
-         RETURNING id`,
-        [passwordHash, email]
-      );
+      const [updated] = await runTransaction([
+        {
+          sql: `UPDATE users
+                SET password_hash = $1, refresh_token = NULL, updated_at = NOW()
+                WHERE LOWER(email) = $2
+                RETURNING id`,
+          params: [passwordHash, email],
+        },
+      ]);
 
       resetStore.delete(email);
-      if (!updated.rows[0]) {
+      const updatedId = updated?.rows?.[0]?.id;
+      if (!updatedId) {
         return res.status(404).json({ error: 'Account not found.' });
       }
 
+      recordAuditLog({
+        actorId: updatedId,
+        actorEmail: email,
+        action: 'auth.reset_password',
+        resourceType: 'user',
+        resourceId: updatedId,
+      });
       return res.json({ ok: true, message: 'Password updated. Please sign in again.' });
     } catch (err) {
       console.error('[POST /api/auth/reset-password]', err);
@@ -843,6 +740,13 @@ export function createApp(clientUrl, options = {}) {
       otpStore.delete(email);
       const session = await issueAuthSession(insertRes.rows[0]);
       setRefreshCookie(res, session.refreshToken);
+      recordAuditLog({
+        actorId: session.user.id,
+        actorEmail: session.user.email,
+        action: 'auth.register',
+        resourceType: 'user',
+        resourceId: session.user.id,
+      });
       return res.status(201).json({ ok: true, ...session });
     } catch (err) {
       console.error('[POST /api/auth/register]', err);
@@ -894,6 +798,13 @@ export function createApp(clientUrl, options = {}) {
 
       const session = await issueAuthSession(userRow);
       setRefreshCookie(res, session.refreshToken);
+      recordAuditLog({
+        actorId: session.user.id,
+        actorEmail: session.user.email,
+        action: 'auth.login',
+        resourceType: 'user',
+        resourceId: session.user.id,
+      });
       return res.json({ ok: true, ...session });
     } catch (err) {
       console.error('[POST /api/auth/login]', err);
@@ -972,6 +883,13 @@ export function createApp(clientUrl, options = {}) {
 
       const session = await issueAuthSession(userRow);
       setRefreshCookie(res, session.refreshToken);
+      recordAuditLog({
+        actorId: session.user.id,
+        actorEmail: session.user.email,
+        action: 'auth.google_login',
+        resourceType: 'user',
+        resourceId: session.user.id,
+      });
       return res.json({ ok: true, ...session });
     } catch (err) {
       console.error('[POST /api/auth/google]', err);
@@ -1057,13 +975,20 @@ export function createApp(clientUrl, options = {}) {
       }
 
       if (refreshToken) {
-        await runSqlTransaction([
+        await runTransaction([
           {
             sql: `UPDATE users SET refresh_token = NULL, updated_at = NOW() WHERE refresh_token = $1 OR refresh_token = $2`,
             params: [hashToken(refreshToken), refreshToken],
           },
         ]);
       }
+
+      recordAuditLog({
+        actorId: decodedAccess?.sub || decodedRefresh?.sub || null,
+        actorEmail: decodedAccess?.email || decodedRefresh?.email || null,
+        action: 'auth.logout',
+        resourceType: 'session',
+      });
     } catch {
       // Ignore errors on logout
     }
@@ -1111,9 +1036,18 @@ export function createApp(clientUrl, options = {}) {
   app.get('/api/auth/me', handleGetMe);
   app.get('/auth/me', handleGetMe);
 
-  app.use('/api/projects', projectRoutes);
-  app.use('/api/tasks', taskRoutes);
-  app.use('/api/team', teamRoutes);
+  app.use('/api/projects', writeLimiter, projectRoutes);
+  app.use('/api/tasks', writeLimiter, taskRoutes);
+  app.use('/api/team', writeLimiter, teamRoutes);
+
+  app.use('/api/v1', (_req, res, next) => {
+    res.setHeader('X-API-Version', '1.0.0');
+    return next();
+  });
+  app.use('/api/v1/projects', writeLimiter, projectRoutes);
+  app.use('/api/v1/tasks', writeLimiter, taskRoutes);
+  app.use('/api/v1/team', writeLimiter, teamRoutes);
+
   app.post(
     '/api/ai/assist',
     aiRateLimit(),
@@ -1139,14 +1073,6 @@ export function createApp(clientUrl, options = {}) {
   }
 
   app.use(jsonError, errorHandler);
-
-  app.use((err, _req, res, _next) => {
-    console.error('[Unhandled Server Error]', err);
-    const status = Number.isInteger(err?.status) ? err.status : 500;
-    return res
-      .status(status)
-      .json({ error: err?.message || 'Internal server error' });
-  });
 
   return app;
 }

@@ -1,37 +1,49 @@
-import { randomUUID } from 'node:crypto';
-import { fail } from '../management.js';
-
-export function requestLogger(req, res, next) {
-  const requestId = randomUUID();
-  const start = performance.now();
-  res.set('X-Request-Id', requestId);
-
-  res.once('close', () => {
-    const route = req.route?.path;
-    console.log(JSON.stringify({
-      time: new Date().toISOString(),
-      event: 'http_request',
-      requestId,
-      method: req.method,
-      route: typeof route === 'string' ? route : 'unmatched',
-      status: res.writableFinished ? res.statusCode : null,
-      durationMs: Math.round(performance.now() - start)
-    }));
+export function requestLogger(req, _res, next) {
+  const start = Date.now();
+  req.res?.on?.('finish', () => {
+    const ms = Date.now() - start;
+    console.log(`[HTTP] ${req.method} ${req.originalUrl} -> ${req.res.statusCode} (${ms}ms)`);
   });
-
-  next();
+  return next();
 }
 
 export function apiNotFound(req, res) {
-  return fail(res, 404, 'API route not found');
+  return res.status(404).json({
+    ok: false,
+    error: `Route not found: ${req.method} ${req.originalUrl}`,
+    code: 'NOT_FOUND',
+    status: 404,
+  });
 }
 
-export function errorHandler(err, req, res, next) {
-  if (res.headersSent) return next(err);
+export function errorHandler(err, _req, res, _next) {
+  const status = Number.isInteger(err?.status)
+    ? err.status
+    : Number.isInteger(err?.statusCode)
+      ? err.statusCode
+      : 500;
 
-  if (err.status === 413) return fail(res, 413, 'Request body too large');
-  if (err.status === 415) return fail(res, 415, 'Unsupported encoding');
-  if (err.status === 400) return fail(res, 400, 'Invalid request');
+  const code =
+    err?.code ||
+    (status === 400
+      ? 'BAD_REQUEST'
+      : status === 401
+        ? 'UNAUTHORIZED'
+        : status === 403
+          ? 'FORBIDDEN'
+          : status === 404
+            ? 'NOT_FOUND'
+            : 'INTERNAL_ERROR');
 
-  return fail(res, 500, 'Internal server error');
+  if (status >= 500) {
+    console.error('[ErrorHandler]', err);
+  }
+
+  return res.status(status).json({
+    ok: false,
+    error: err?.message || 'Internal server error',
+    code,
+    status,
+    ...(err?.details ? { details: err.details } : {}),
+  });
 }
