@@ -1,4 +1,5 @@
 import { query } from './db.js';
+import { ensureDatabaseStructure } from './db/seedPermissions.js';
 
 let schemaInitialized = false;
 
@@ -25,6 +26,8 @@ export async function ensureWorkpulseSchema() {
   await query(`
     CREATE INDEX IF NOT EXISTS idx_users_email_lower ON users (LOWER(email));
   `);
+
+  await ensureDatabaseStructure();
 
   schemaInitialized = true;
   return true;
