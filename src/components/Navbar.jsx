@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import AIAssistantModal from "./AIAssistantModal";
+import NotificationCenter from "./NotificationCenter";
 import "../styles/navbar.css";
 
 function Navbar() {
@@ -38,6 +39,8 @@ function Navbar() {
             flexWrap: "wrap",
           }}
         >
+          {isAuthenticated && <NotificationCenter />}
+
           <button
             type="button"
             onClick={() => setAiOpen(true)}

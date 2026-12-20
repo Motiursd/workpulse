@@ -3,6 +3,8 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { useApp } from "../context/AppContext";
 import AnalyticsSummary from "../components/AnalyticsSummary";
+import TeamCollaborationPanel from "../components/TeamCollaborationPanel";
+import ReportsExport from "../components/ReportsExport";
 import "../styles/dashboard.css";
 
 const API_BASE = import.meta.env.VITE_API_URL || "";
@@ -78,7 +80,6 @@ const Dashboard = () => {
           body: JSON.stringify({ email }),
         });
       } catch {
-        // proceed with local logout even if request fails
       }
     }
     logout?.();
@@ -118,7 +119,6 @@ const Dashboard = () => {
     return logs.filter((log) => matchesCurrentUser(log, user)).slice(0, 6);
   }, [activityLogs, isAdmin, user]);
 
-  // Productivity Charts Data
   const chartData = useMemo(() => {
     const counts = { todo: 0, "in-progress": 0, review: 0, completed: 0 };
     const priorities = { high: 0, medium: 0, low: 0 };
@@ -147,7 +147,6 @@ const Dashboard = () => {
     };
   }, [visibleTasks]);
 
-  // Upcoming Deadlines (next 7 days or overdue, non-completed)
   const upcomingDeadlines = useMemo(() => {
     return visibleTasks
       .filter((t) => normalizeStatus(t) !== "completed" && (t?.dueDate || t?.deadline))
@@ -206,10 +205,8 @@ const Dashboard = () => {
         </div>
       </div>
 
-      {/* Advanced KPI Overview */}
       <AnalyticsSummary projects={visibleProjects} tasks={visibleTasks} />
 
-      {/* Productivity Charts + Upcoming Deadlines */}
       <div
         className="dashboard-main-grid dashboard-content-grid"
         style={{ marginTop: "8px", marginBottom: "20px" }}
@@ -361,7 +358,6 @@ const Dashboard = () => {
         </div>
       </div>
 
-      {/* Admin Online Users Directory / Member Session Note */}
       {isAdmin ? (
         <div
           className="dashboard-card"
@@ -421,7 +417,6 @@ const Dashboard = () => {
         </div>
       )}
 
-      {/* Projects & Activity Section */}
       <div
         className="dashboard-main-grid dashboard-content-grid"
         style={{ marginTop: "24px" }}
@@ -516,6 +511,9 @@ const Dashboard = () => {
           )}
         </div>
       </div>
+
+      <TeamCollaborationPanel />
+      <ReportsExport />
     </div>
   );
 };
