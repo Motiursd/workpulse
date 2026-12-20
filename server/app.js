@@ -36,6 +36,7 @@ const googleClient = new OAuth2Client(GOOGLE_CLIENT_ID || undefined);
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const OTP_TTL_MS = 5 * 60 * 1000;
+const RESET_TTL_MS = 15 * 60 * 1000;
 
 function normalizeEmail(email) {
   return String(email || '').trim().toLowerCase();
@@ -65,6 +66,10 @@ function verifyPassword(password, storedHash) {
   return crypto.timingSafeEqual(derivedBuf, originalBuf);
 }
 
+function hashToken(token) {
+  return crypto.createHash('sha256').update(String(token)).digest('hex');
+}
+
 function base64UrlEncode(input) {
   return Buffer.from(input)
     .toString('base64')
@@ -79,6 +84,7 @@ function signToken(payload, secret, expiresInSeconds) {
   const body = base64UrlEncode(
     JSON.stringify({
       ...payload,
+      jti: crypto.randomUUID(),
       iat: now,
       exp: now + expiresInSeconds,
     })
@@ -129,7 +135,45 @@ function formatNameFromEmail(email) {
 }
 
 function generateSixDigitOtp() {
-  return String(Math.floor(100000 + Math.random() * 900000));
+  return String(crypto.randomInt(100000, 1000000));
+}
+
+function parseCookies(req) {
+  const raw = req.headers?.cookie;
+  if (!raw || typeof raw !== 'string') return {};
+  return raw.split(';').reduce((acc, part) => {
+    const idx = part.indexOf('=');
+    if (idx === -1) return acc;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    try {
+      acc[key] = decodeURIComponent(val);
+    } catch {
+      acc[key] = val;
+    }
+    return acc;
+  }, {});
+}
+
+function setRefreshCookie(res, refreshToken) {
+  const isProd = process.env.NODE_ENV === 'production';
+  res.cookie('wp_refresh_token', refreshToken, {
+    httpOnly: true,
+    sameSite: isProd ? 'none' : 'lax',
+    secure: isProd,
+    path: '/api/auth',
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+  });
+}
+
+function clearRefreshCookie(res) {
+  const isProd = process.env.NODE_ENV === 'production';
+  res.clearCookie('wp_refresh_token', {
+    httpOnly: true,
+    sameSite: isProd ? 'none' : 'lax',
+    secure: isProd,
+    path: '/api/auth',
+  });
 }
 
 async function trySendEmailViaSmtp({ to, code, purpose }) {
@@ -153,13 +197,17 @@ async function trySendEmailViaSmtp({ to, code, purpose }) {
       auth: { user, pass },
     });
 
+    const subject =
+      purpose === 'reset'
+        ? 'Your WorkPulse Password Reset Code'
+        : purpose === 'signin'
+          ? 'Your WorkPulse Sign-In Verification Code'
+          : 'Your WorkPulse Email Verification Code';
+
     await transporter.sendMail({
       from,
       to,
-      subject:
-        purpose === 'signin'
-          ? 'Your WorkPulse Sign-In Verification Code'
-          : 'Your WorkPulse Email Verification Code',
+      subject,
       text: `Your 6-digit verification code is ${code}. It expires in 5 minutes.`,
       html: `<p>Your 6-digit verification code is <strong>${code}</strong>. It expires in 5 minutes.</p>`,
     });
@@ -175,101 +223,100 @@ async function trySendEmailViaSmtp({ to, code, purpose }) {
   }
 }
 
-async function issueAuthSession(userRow) {
-  const role = resolveRole(userRow.email, userRow.role);
-  const safeUser = {
-    id: userRow.id,
-    name: userRow.name || formatNameFromEmail(userRow.email),
-    email: normalizeEmail(userRow.email),
-    role,
-    avatar: userRow.avatar || '',
-    provider: userRow.provider || 'email',
-    emailVerified: Boolean(
-      userRow.email_verified ?? userRow.emailVerified ?? true
-    ),
-  };
-
-  const accessToken = signToken(
-    { sub: safeUser.id, email: safeUser.email, role: safeUser.role },
-    JWT_SECRET,
-    60 * 60 * 24
-  );
-  const refreshToken = signToken(
-    { sub: safeUser.id, email: safeUser.email, type: 'refresh' },
-    JWT_REFRESH_SECRET,
-    60 * 60 * 24 * 7
-  );
-
-  await query(
-    `UPDATE users SET refresh_token = $1, last_login_at = NOW(), updated_at = NOW() WHERE id = $2`,
-    [refreshToken, safeUser.id]
-  );
-
-  return { user: safeUser, accessToken, refreshToken };
-}
-
-async function findUserByEmail(email) {
-  const normalized = normalizeEmail(email);
-  const res = await query(
-    `SELECT id, name, email, password_hash, role, avatar, provider, email_verified
-     FROM users
-     WHERE LOWER(email) = $1
-     LIMIT 1`,
-    [normalized]
-  );
-  return res.rows[0] || null;
-}
-
-async function attachUser(req, _res, next) {
+async function runSqlTransaction(queries) {
+  await query('BEGIN');
   try {
-    const authHeader = req.headers.authorization || '';
-    const token = authHeader.startsWith('Bearer ')
-      ? authHeader.slice(7).trim()
-      : '';
-    if (!token) {
-      req.user = null;
-      return next();
+    const results = [];
+    for (const item of queries) {
+      const sql = typeof item === 'string' ? item : item.sql;
+      const params = typeof item === 'string' ? [] : item.params || [];
+      results.push(await query(sql, params));
     }
-
-    const decoded = verifyToken(token, JWT_SECRET);
-    if (!decoded?.sub) {
-      req.user = null;
-      return next();
-    }
-
-    const res = await query(
-      `SELECT id, name, email, role, avatar, provider, email_verified
-       FROM users
-       WHERE id = $1
-       LIMIT 1`,
-      [decoded.sub]
-    );
-
-    if (!res.rows[0]) {
-      req.user = null;
-      return next();
-    }
-
-    const u = res.rows[0];
-    req.user = {
-      id: u.id,
-      name: u.name,
-      email: u.email,
-      role: resolveRole(u.email, u.role),
-      avatar: u.avatar || '',
-      provider: u.provider || 'email',
-      emailVerified: Boolean(u.email_verified),
-    };
-    return next();
-  } catch {
-    req.user = null;
-    return next();
+    await query('COMMIT');
+    return results;
+  } catch (err) {
+    await query('ROLLBACK').catch(() => {});
+    throw err;
   }
+}
+
+function buildOpenApiSpec() {
+  return {
+    openapi: '3.0.3',
+    info: {
+      title: 'WorkPulse API',
+      version: '1.0.0',
+      description: 'RESTful API for WorkPulse project and team management.',
+    },
+    servers: [{ url: '/' }],
+    components: {
+      securitySchemes: {
+        bearerAuth: {
+          type: 'http',
+          scheme: 'bearer',
+          bearerFormat: 'JWT',
+        },
+      },
+    },
+    paths: {
+      '/api/health': {
+        get: { summary: 'Health check', responses: { 200: { description: 'OK' } } },
+      },
+      '/api/auth/register': {
+        post: { summary: 'Register with verified OTP', responses: { 201: { description: 'Created' } } },
+      },
+      '/api/auth/login': {
+        post: { summary: 'Sign in with email and password', responses: { 200: { description: 'OK' } } },
+      },
+      '/api/auth/forgot-password': {
+        post: { summary: 'Request password reset code', responses: { 200: { description: 'OK' } } },
+      },
+      '/api/auth/reset-password': {
+        post: { summary: 'Reset password using code', responses: { 200: { description: 'OK' } } },
+      },
+      '/api/auth/refresh': {
+        post: { summary: 'Rotate refresh token', responses: { 200: { description: 'OK' } } },
+      },
+      '/api/auth/logout': {
+        post: { summary: 'Revoke session and logout', responses: { 200: { description: 'OK' } } },
+      },
+      '/api/auth/me': {
+        get: {
+          summary: 'Get authenticated profile',
+          security: [{ bearerAuth: [] }],
+          responses: { 200: { description: 'OK' }, 401: { description: 'Unauthorized' } },
+        },
+      },
+      '/api/projects': {
+        get: {
+          summary: 'List projects (supports page, limit, search)',
+          security: [{ bearerAuth: [] }],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/api/tasks': {
+        get: {
+          summary: 'List tasks (supports page, limit, status, priority, search)',
+          security: [{ bearerAuth: [] }],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/api/team': {
+        get: {
+          summary: 'List team members',
+          security: [{ bearerAuth: [] }],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+    },
+  };
 }
 
 export function createApp(clientUrl, options = {}) {
   const app = express();
   const otpStore = new Map();
+  const resetStore = new Map();
+  const revokedJtis = new Set();
 
   const { healthQuery = query, ...aiOptions } = options;
 
@@ -372,6 +419,99 @@ export function createApp(clientUrl, options = {}) {
   app.locals.tasks = new Map();
   app.locals.team = new Map();
 
+  async function issueAuthSession(userRow) {
+    const role = resolveRole(userRow.email, userRow.role);
+    const safeUser = {
+      id: userRow.id,
+      name: userRow.name || formatNameFromEmail(userRow.email),
+      email: normalizeEmail(userRow.email),
+      role,
+      avatar: userRow.avatar || '',
+      provider: userRow.provider || 'email',
+      emailVerified: Boolean(
+        userRow.email_verified ?? userRow.emailVerified ?? true
+      ),
+    };
+
+    const accessToken = signToken(
+      { sub: safeUser.id, email: safeUser.email, role: safeUser.role },
+      JWT_SECRET,
+      60 * 60 * 24
+    );
+    const refreshToken = signToken(
+      { sub: safeUser.id, email: safeUser.email, type: 'refresh' },
+      JWT_REFRESH_SECRET,
+      60 * 60 * 24 * 7
+    );
+
+    await query(
+      `UPDATE users SET refresh_token = $1, last_login_at = NOW(), updated_at = NOW() WHERE id = $2`,
+      [hashToken(refreshToken), safeUser.id]
+    );
+
+    return { user: safeUser, accessToken, refreshToken };
+  }
+
+  async function findUserByEmail(email) {
+    const normalized = normalizeEmail(email);
+    const res = await query(
+      `SELECT id, name, email, password_hash, role, avatar, provider, email_verified
+       FROM users
+       WHERE LOWER(email) = $1
+       LIMIT 1`,
+      [normalized]
+    );
+    return res.rows[0] || null;
+  }
+
+  async function attachUser(req, _res, next) {
+    try {
+      const authHeader = req.headers.authorization || '';
+      const token = authHeader.startsWith('Bearer ')
+        ? authHeader.slice(7).trim()
+        : '';
+      if (!token) {
+        req.user = null;
+        return next();
+      }
+
+      const decoded = verifyToken(token, JWT_SECRET);
+      if (!decoded?.sub || (decoded.jti && revokedJtis.has(decoded.jti))) {
+        req.user = null;
+        return next();
+      }
+
+      const res = await query(
+        `SELECT id, name, email, role, avatar, provider, email_verified
+         FROM users
+         WHERE id = $1
+         LIMIT 1`,
+        [decoded.sub]
+      );
+
+      if (!res.rows[0]) {
+        req.user = null;
+        return next();
+      }
+
+      const u = res.rows[0];
+      req.user = {
+        id: u.id,
+        name: u.name,
+        email: u.email,
+        role: resolveRole(u.email, u.role),
+        avatar: u.avatar || '',
+        provider: u.provider || 'email',
+        emailVerified: Boolean(u.email_verified),
+      };
+      req.authJti = decoded.jti || null;
+      return next();
+    } catch {
+      req.user = null;
+      return next();
+    }
+  }
+
   app.get('/health', async (_req, res) => {
     try {
       await healthQuery('SELECT 1');
@@ -392,6 +532,28 @@ export function createApp(clientUrl, options = {}) {
         .status(500)
         .json({ status: 'error', error: err?.message || 'DB error' });
     }
+  });
+
+  app.get('/api/openapi.json', (_req, res) => {
+    return res.json(buildOpenApiSpec());
+  });
+
+  app.get('/api/docs', (_req, res) => {
+    res.type('html').send(`<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>WorkPulse API Docs</title>
+    <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css" />
+  </head>
+  <body>
+    <div id="swagger-ui"></div>
+    <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+    <script>
+      window.ui = SwaggerUIBundle({ url: '/api/openapi.json', dom_id: '#swagger-ui' });
+    </script>
+  </body>
+</html>`);
   });
 
   async function handleSendOtp(req, res) {
@@ -538,6 +700,89 @@ export function createApp(clientUrl, options = {}) {
     }
   }
 
+  async function handleForgotPassword(req, res) {
+    try {
+      await ensureWorkpulseSchema();
+      const email = normalizeEmail(req.body?.email);
+      if (!email || !EMAIL_REGEX.test(email)) {
+        return res.status(400).json({ error: 'Please enter a valid email address.' });
+      }
+
+      const existingUser = await findUserByEmail(email);
+      if (!existingUser) {
+        return res.json({
+          ok: true,
+          message: 'If this email is registered, a reset code has been sent.',
+        });
+      }
+
+      const code = generateSixDigitOtp();
+      const expiresAt = Date.now() + RESET_TTL_MS;
+      const smtpResult = await trySendEmailViaSmtp({ to: email, code, purpose: 'reset' });
+      if (!smtpResult.sent) {
+        return res.status(smtpResult.configured ? 502 : 503).json({
+          error: smtpResult.configured
+            ? `Could not deliver reset email (${smtpResult.reason}).`
+            : 'Email service is not configured yet.',
+        });
+      }
+
+      resetStore.set(email, { codeHash: hashToken(code), expiresAt });
+      return res.json({
+        ok: true,
+        expiresInSeconds: 900,
+        message: 'Password reset code sent to your email.',
+      });
+    } catch (err) {
+      console.error('[POST /api/auth/forgot-password]', err);
+      return res.status(500).json({ error: 'Could not process password reset request.' });
+    }
+  }
+
+  async function handleResetPassword(req, res) {
+    try {
+      await ensureWorkpulseSchema();
+      const email = normalizeEmail(req.body?.email);
+      const code = String(req.body?.code || '').trim();
+      const newPassword = String(req.body?.newPassword || '');
+
+      if (!email || !EMAIL_REGEX.test(email) || !/^\d{6}$/.test(code)) {
+        return res.status(400).json({ error: 'Valid email and 6-digit code are required.' });
+      }
+      if (newPassword.length < 6) {
+        return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+      }
+
+      const record = resetStore.get(email);
+      if (!record || Date.now() > record.expiresAt) {
+        resetStore.delete(email);
+        return res.status(400).json({ error: 'Reset code is invalid or expired.' });
+      }
+      if (record.codeHash !== hashToken(code)) {
+        return res.status(400).json({ error: 'Invalid reset code.' });
+      }
+
+      const passwordHash = hashPassword(newPassword);
+      const updated = await query(
+        `UPDATE users
+         SET password_hash = $1, refresh_token = NULL, updated_at = NOW()
+         WHERE LOWER(email) = $2
+         RETURNING id`,
+        [passwordHash, email]
+      );
+
+      resetStore.delete(email);
+      if (!updated.rows[0]) {
+        return res.status(404).json({ error: 'Account not found.' });
+      }
+
+      return res.json({ ok: true, message: 'Password updated. Please sign in again.' });
+    } catch (err) {
+      console.error('[POST /api/auth/reset-password]', err);
+      return res.status(500).json({ error: 'Failed to reset password.' });
+    }
+  }
+
   async function handleRegister(req, res) {
     try {
       await ensureWorkpulseSchema();
@@ -597,6 +842,7 @@ export function createApp(clientUrl, options = {}) {
 
       otpStore.delete(email);
       const session = await issueAuthSession(insertRes.rows[0]);
+      setRefreshCookie(res, session.refreshToken);
       return res.status(201).json({ ok: true, ...session });
     } catch (err) {
       console.error('[POST /api/auth/register]', err);
@@ -647,6 +893,7 @@ export function createApp(clientUrl, options = {}) {
       }
 
       const session = await issueAuthSession(userRow);
+      setRefreshCookie(res, session.refreshToken);
       return res.json({ ok: true, ...session });
     } catch (err) {
       console.error('[POST /api/auth/login]', err);
@@ -724,6 +971,7 @@ export function createApp(clientUrl, options = {}) {
       }
 
       const session = await issueAuthSession(userRow);
+      setRefreshCookie(res, session.refreshToken);
       return res.json({ ok: true, ...session });
     } catch (err) {
       console.error('[POST /api/auth/google]', err);
@@ -737,13 +985,17 @@ export function createApp(clientUrl, options = {}) {
 
   async function handleRefreshToken(req, res) {
     try {
-      const refreshToken = String(req.body?.refreshToken || '').trim();
+      const cookies = parseCookies(req);
+      const refreshToken = String(
+        req.body?.refreshToken || cookies.wp_refresh_token || ''
+      ).trim();
+
       if (!refreshToken) {
         return res.status(400).json({ error: 'Refresh token is required.' });
       }
 
       const decoded = verifyToken(refreshToken, JWT_REFRESH_SECRET);
-      if (!decoded?.sub) {
+      if (!decoded?.sub || (decoded.jti && revokedJtis.has(decoded.jti))) {
         return res
           .status(401)
           .json({ error: 'Invalid or expired refresh token.' });
@@ -758,13 +1010,24 @@ export function createApp(clientUrl, options = {}) {
       );
 
       const userRow = found.rows[0];
-      if (!userRow || userRow.refresh_token !== refreshToken) {
+      const tokenHash = hashToken(refreshToken);
+      const isValidStored =
+        userRow &&
+        (userRow.refresh_token === tokenHash ||
+          userRow.refresh_token === refreshToken);
+
+      if (!isValidStored) {
         return res
           .status(401)
           .json({ error: 'Refresh token is no longer active.' });
       }
 
+      if (decoded.jti) {
+        revokedJtis.add(decoded.jti);
+      }
+
       const session = await issueAuthSession(userRow);
+      setRefreshCookie(res, session.refreshToken);
       return res.json({ ok: true, ...session });
     } catch (err) {
       console.error('[POST /api/auth/refresh]', err);
@@ -774,16 +1037,37 @@ export function createApp(clientUrl, options = {}) {
 
   async function handleLogout(req, res) {
     try {
-      const refreshToken = String(req.body?.refreshToken || '').trim();
+      const cookies = parseCookies(req);
+      const refreshToken = String(
+        req.body?.refreshToken || cookies.wp_refresh_token || ''
+      ).trim();
+
+      const authHeader = req.headers.authorization || '';
+      const accessToken = authHeader.startsWith('Bearer ')
+        ? authHeader.slice(7).trim()
+        : '';
+      const decodedAccess = verifyToken(accessToken, JWT_SECRET);
+      if (decodedAccess?.jti) {
+        revokedJtis.add(decodedAccess.jti);
+      }
+
+      const decodedRefresh = verifyToken(refreshToken, JWT_REFRESH_SECRET);
+      if (decodedRefresh?.jti) {
+        revokedJtis.add(decodedRefresh.jti);
+      }
+
       if (refreshToken) {
-        await query(
-          `UPDATE users SET refresh_token = NULL, updated_at = NOW() WHERE refresh_token = $1`,
-          [refreshToken]
-        );
+        await runSqlTransaction([
+          {
+            sql: `UPDATE users SET refresh_token = NULL, updated_at = NOW() WHERE refresh_token = $1 OR refresh_token = $2`,
+            params: [hashToken(refreshToken), refreshToken],
+          },
+        ]);
       }
     } catch {
       // Ignore errors on logout
     }
+    clearRefreshCookie(res);
     return res.json({ ok: true });
   }
 
@@ -799,6 +1083,12 @@ export function createApp(clientUrl, options = {}) {
 
   app.post('/api/auth/verify-otp', handleVerifyOtp);
   app.post('/auth/verify-otp', handleVerifyOtp);
+
+  app.post('/api/auth/forgot-password', handleForgotPassword);
+  app.post('/auth/forgot-password', handleForgotPassword);
+
+  app.post('/api/auth/reset-password', handleResetPassword);
+  app.post('/auth/reset-password', handleResetPassword);
 
   app.post('/api/auth/register', handleRegister);
   app.post('/auth/register', handleRegister);

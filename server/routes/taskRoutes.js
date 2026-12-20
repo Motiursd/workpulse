@@ -21,36 +21,121 @@ import {
 
 const router = Router();
 
-const check = validate(
+const ALLOWED_PRIORITIES = ['Low', 'Medium', 'High'];
+const ALLOWED_STATUSES = ['Todo', 'In Progress', 'Completed'];
+
+const createCheck = validate(
   {
     title: text(180),
-
-    projectId: (v) =>
-      text(100)(v) && v.length > 0,
-
-    project: (v) =>
-      text(150)(v) && v.length > 0,
-
+    projectId: (v) => text(100)(v) && v.length > 0,
+    project: (v) => text(150)(v) && v.length > 0,
     description: text(2000),
     assignee: text(120),
     dueDate: date,
-
-    priority: (v) =>
-      [
-        'Low',
-        'Medium',
-        'High',
-      ].includes(v),
-
-    status: (v) =>
-      [
-        'Todo',
-        'In Progress',
-        'Completed',
-      ].includes(v),
+    priority: (v) => ALLOWED_PRIORITIES.includes(v),
+    status: (v) => ALLOWED_STATUSES.includes(v),
   },
   ['title']
 );
+
+const patchCheck = validate(
+  {
+    title: text(180),
+    projectId: (v) => text(100)(v) && v.length > 0,
+    project: (v) => text(150)(v) && v.length > 0,
+    description: text(2000),
+    assignee: text(120),
+    dueDate: date,
+    priority: (v) => ALLOWED_PRIORITIES.includes(v),
+    status: (v) => ALLOWED_STATUSES.includes(v),
+  },
+  []
+);
+
+function normalizeTaskQuery(req, res, next) {
+  const page = Math.max(1, Number.parseInt(req.query?.page ?? '1', 10) || 1);
+  const limit = Math.min(100, Math.max(1, Number.parseInt(req.query?.limit ?? '20', 10) || 20));
+  const search = String(req.query?.search ?? '').trim().toLowerCase();
+  const status = String(req.query?.status ?? '').trim().toLowerCase();
+  const priority = String(req.query?.priority ?? '').trim().toLowerCase();
+  const assignee = String(req.query?.assignee ?? '').trim().toLowerCase();
+  const projectId = String(req.query?.projectId ?? '').trim();
+
+  req.query = {
+    ...req.query,
+    page: String(page),
+    limit: String(limit),
+  };
+
+  req.listOptions = { page, limit, search, status, priority, assignee, projectId };
+
+  const originalJson = res.json.bind(res);
+  res.json = (body) => {
+    if (res.statusCode >= 400) {
+      return originalJson(body);
+    }
+
+    const extractList = () => {
+      if (Array.isArray(body)) return { list: body, key: 'data', wrapper: null };
+      if (body && typeof body === 'object' && Array.isArray(body.data)) {
+        return { list: body.data, key: 'data', wrapper: body };
+      }
+      if (body && typeof body === 'object' && Array.isArray(body.tasks)) {
+        return { list: body.tasks, key: 'tasks', wrapper: body };
+      }
+      return null;
+    };
+
+    const extracted = extractList();
+    if (!extracted) {
+      return originalJson(body);
+    }
+
+    const scoped = filterItemsForUser(extracted.list, req.user);
+    const {
+      search: q,
+      status: st,
+      priority: pr,
+      assignee: asg,
+      projectId: pid,
+      page: p,
+      limit: l,
+    } = req.listOptions;
+
+    const filtered = scoped.filter((item) => {
+      if (pid && String(item?.projectId || '') !== pid) return false;
+      if (st && String(item?.status || '').toLowerCase() !== st) return false;
+      if (pr && String(item?.priority || '').toLowerCase() !== pr) return false;
+      if (asg && !String(item?.assignee || '').toLowerCase().includes(asg)) return false;
+      if (q) {
+        const hay = `${item?.title || ''} ${item?.project || ''} ${item?.projectName || ''} ${item?.assignee || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const total = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(total / l));
+    const safePage = Math.min(p, totalPages);
+    const start = (safePage - 1) * l;
+    const paginated = filtered.slice(start, start + l);
+
+    if (!extracted.wrapper) {
+      return originalJson({
+        data: paginated,
+        meta: { page: safePage, limit: l, total, totalPages },
+      });
+    }
+
+    return originalJson({
+      ...extracted.wrapper,
+      [extracted.key]: paginated,
+      meta: { page: safePage, limit: l, total, totalPages },
+    });
+  };
+
+  return next();
+}
 
 function attachTaskActorMetadata(req, _res, next) {
   if (req.user && req.body && typeof req.body === 'object') {
@@ -61,40 +146,20 @@ function attachTaskActorMetadata(req, _res, next) {
   return next();
 }
 
-
-function scopeTasksResponse(req, res, next) {
-  const originalJson = res.json.bind(res);
-  res.json = (body) => {
-    if (Array.isArray(body)) {
-      return originalJson(filterItemsForUser(body, req.user));
-    }
-    if (body && typeof body === 'object' && Array.isArray(body.data)) {
-      return originalJson({
-        ...body,
-        data: filterItemsForUser(body.data, req.user),
-      });
-    }
-    if (body && typeof body === 'object' && Array.isArray(body.tasks)) {
-      return originalJson({
-        ...body,
-        tasks: filterItemsForUser(body.tasks, req.user),
-      });
-    }
-    return originalJson(body);
-  };
+function validateTaskId(req, _res, next) {
+  const id = String(req.params?.id || '').trim();
+  if (!id || id.length > 120) {
+    const err = new Error('Invalid task id.');
+    err.status = 400;
+    return next(err);
+  }
   return next();
 }
 
-router.get('/', listTasks);
-router.get('/:id', getTask);
-
-
-router.get('/', requireAuth, scopeTasksResponse, listTasks);
-
-router.post('/', requireAuth, requireAdmin, attachTaskActorMetadata, check, saveTask);
-
-router.patch('/:id', requireAuth, requireAdmin, check, saveTask);
-
-router.delete('/:id', requireAuth, requireAdmin, deleteTask);
+router.get('/', requireAuth, normalizeTaskQuery, listTasks);
+router.get('/:id', requireAuth, validateTaskId, getTask);
+router.post('/', requireAuth, requireAdmin, attachTaskActorMetadata, createCheck, saveTask);
+router.patch('/:id', requireAuth, requireAdmin, validateTaskId, patchCheck, saveTask);
+router.delete('/:id', requireAuth, requireAdmin, validateTaskId, deleteTask);
 
 export default router;
