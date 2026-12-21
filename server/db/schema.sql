@@ -1,5 +1,3 @@
--- WorkPulse Professional PostgreSQL Schema (12 Modules)
-
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -40,6 +38,8 @@ CREATE TABLE IF NOT EXISTS projects (
   name TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'active',
+  start_date TIMESTAMPTZ,
+  target_end_date TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -47,15 +47,31 @@ CREATE TABLE IF NOT EXISTS projects (
 CREATE TABLE IF NOT EXISTS tasks (
   id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  parent_task_id TEXT REFERENCES tasks(id) ON DELETE CASCADE,
   assignee_id TEXT REFERENCES users(id) ON DELETE SET NULL,
   created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
   title TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'todo',
   priority TEXT NOT NULL DEFAULT 'medium',
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  depth SMALLINT NOT NULL DEFAULT 0 CHECK (depth BETWEEN 0 AND 5),
+  start_date TIMESTAMPTZ,
   due_date TIMESTAMPTZ,
+  progress_percent SMALLINT NOT NULL DEFAULT 0 CHECK (progress_percent BETWEEN 0 AND 100),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS task_dependencies (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  depends_on_task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  dependency_type TEXT NOT NULL DEFAULT 'FS' CHECK (dependency_type IN ('FS', 'SS', 'FF', 'SF')),
+  lag_days INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT uq_task_dependency UNIQUE (task_id, depends_on_task_id),
+  CONSTRAINT chk_no_self_dependency CHECK (task_id <> depends_on_task_id)
 );
 
 CREATE TABLE IF NOT EXISTS task_comments (
@@ -127,15 +143,20 @@ CREATE TABLE IF NOT EXISTS email_verification_tokens (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Indexes for FK lookups, filtering, and auth queries
 CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
 CREATE INDEX IF NOT EXISTS idx_workspaces_owner ON workspaces(owner_id);
 CREATE INDEX IF NOT EXISTS idx_workspace_members_user ON workspace_members(user_id);
 CREATE INDEX IF NOT EXISTS idx_projects_workspace ON projects(workspace_id);
 CREATE INDEX IF NOT EXISTS idx_projects_status ON projects(status);
+CREATE INDEX IF NOT EXISTS idx_projects_timeline ON projects(workspace_id, start_date, target_end_date);
 CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_task_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_parent_sort ON tasks(parent_task_id, sort_order);
 CREATE INDEX IF NOT EXISTS idx_tasks_assignee ON tasks(assignee_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_status_priority ON tasks(status, priority);
+CREATE INDEX IF NOT EXISTS idx_tasks_timeline ON tasks(project_id, start_date, due_date);
+CREATE INDEX IF NOT EXISTS idx_task_dependencies_task ON task_dependencies(task_id);
+CREATE INDEX IF NOT EXISTS idx_task_dependencies_blocker ON task_dependencies(depends_on_task_id);
 CREATE INDEX IF NOT EXISTS idx_task_comments_task ON task_comments(task_id);
 CREATE INDEX IF NOT EXISTS idx_task_attachments_task ON task_attachments(task_id);
 CREATE INDEX IF NOT EXISTS idx_notifications_user_unread ON notifications(user_id, is_read);
@@ -143,3 +164,300 @@ CREATE INDEX IF NOT EXISTS idx_activity_logs_workspace_time ON activity_logs(wor
 CREATE INDEX IF NOT EXISTS idx_activity_logs_actor ON activity_logs(actor_id);
 CREATE INDEX IF NOT EXISTS idx_password_reset_user ON password_reset_tokens(user_id);
 CREATE INDEX IF NOT EXISTS idx_email_verify_email ON email_verification_tokens(email);
+CREATE TABLE IF NOT EXISTS project_milestones (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  owner_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  target_date TIMESTAMPTZ NOT NULL,
+  status TEXT NOT NULL DEFAULT 'planned' CHECK (status IN ('planned', 'in_progress', 'completed', 'at_risk')),
+  completed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_project_milestones_project ON project_milestones(project_id);
+CREATE INDEX IF NOT EXISTS idx_project_milestones_target ON project_milestones(project_id, target_date);
+CREATE TABLE IF NOT EXISTS sprints (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  goal TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'planned' CHECK (status IN ('planned', 'active', 'completed', 'cancelled')),
+  start_date TIMESTAMPTZ NOT NULL,
+  end_date TIMESTAMPTZ NOT NULL,
+  capacity_points INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT chk_sprint_dates CHECK (end_date >= start_date)
+);
+
+CREATE TABLE IF NOT EXISTS sprint_tasks (
+  id TEXT PRIMARY KEY,
+  sprint_id TEXT NOT NULL REFERENCES sprints(id) ON DELETE CASCADE,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  story_points INTEGER NOT NULL DEFAULT 0,
+  added_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT uq_sprint_task UNIQUE (sprint_id, task_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_sprints_project ON sprints(project_id);
+CREATE INDEX IF NOT EXISTS idx_sprints_status ON sprints(project_id, status);
+CREATE INDEX IF NOT EXISTS idx_sprint_tasks_sprint ON sprint_tasks(sprint_id);
+CREATE INDEX IF NOT EXISTS idx_sprint_tasks_task ON sprint_tasks(task_id);
+CREATE TABLE IF NOT EXISTS backlog_items (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  bucket TEXT NOT NULL DEFAULT 'product' CHECK (bucket IN ('product', 'technical_debt', 'bugs', 'ideas')),
+  priority_score INTEGER NOT NULL DEFAULT 0,
+  rank_order INTEGER NOT NULL DEFAULT 0,
+  story_points INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'ready' CHECK (status IN ('draft', 'refined', 'ready', 'archived')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_backlog_items_project ON backlog_items(project_id);
+CREATE INDEX IF NOT EXISTS idx_backlog_items_rank ON backlog_items(project_id, rank_order);
+CREATE INDEX IF NOT EXISTS idx_backlog_items_bucket ON backlog_items(project_id, bucket);
+CREATE TABLE IF NOT EXISTS recurring_task_rules (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  template_task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  frequency TEXT NOT NULL CHECK (frequency IN ('daily', 'weekly', 'biweekly', 'monthly', 'custom')),
+  interval_value INTEGER NOT NULL DEFAULT 1 CHECK (interval_value >= 1),
+  days_of_week TEXT NOT NULL DEFAULT '',
+  next_run_at TIMESTAMPTZ NOT NULL,
+  last_run_at TIMESTAMPTZ,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_recurring_rules_project ON recurring_task_rules(project_id);
+CREATE INDEX IF NOT EXISTS idx_recurring_rules_next_run ON recurring_task_rules(is_active, next_run_at);
+CREATE TABLE IF NOT EXISTS project_templates (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE,
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  name TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'general',
+  description TEXT NOT NULL DEFAULT '',
+  default_duration_days INTEGER NOT NULL DEFAULT 14,
+  blueprint JSONB NOT NULL DEFAULT '{}'::jsonb,
+  is_public BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_project_templates_workspace ON project_templates(workspace_id);
+CREATE INDEX IF NOT EXISTS idx_project_templates_category ON project_templates(category);
+CREATE TABLE IF NOT EXISTS chat_channels (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64),
+  project_id VARCHAR(64),
+  name VARCHAR(120) NOT NULL,
+  channel_type VARCHAR(24) NOT NULL DEFAULT 'team',
+  created_by VARCHAR(64),
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS chat_members (
+  channel_id VARCHAR(64) NOT NULL,
+  user_id VARCHAR(64) NOT NULL,
+  role VARCHAR(24) NOT NULL DEFAULT 'member',
+  joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (channel_id, user_id),
+  FOREIGN KEY (channel_id) REFERENCES chat_channels(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id VARCHAR(64) PRIMARY KEY,
+  channel_id VARCHAR(64) NOT NULL,
+  sender_id VARCHAR(64) NOT NULL,
+  body TEXT NOT NULL,
+  mentions_json TEXT,
+  parent_message_id VARCHAR(64),
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  edited_at TIMESTAMP NULL,
+  FOREIGN KEY (channel_id) REFERENCES chat_channels(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_messages_channel_time
+  ON chat_messages (channel_id, created_at);
+CREATE TABLE IF NOT EXISTS direct_threads (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64),
+  thread_key VARCHAR(160) NOT NULL UNIQUE,
+  user_a_id VARCHAR(64) NOT NULL,
+  user_b_id VARCHAR(64) NOT NULL,
+  last_message_at TIMESTAMP NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS direct_messages (
+  id VARCHAR(64) PRIMARY KEY,
+  thread_id VARCHAR(64) NOT NULL,
+  sender_id VARCHAR(64) NOT NULL,
+  recipient_id VARCHAR(64) NOT NULL,
+  body TEXT NOT NULL,
+  read_at TIMESTAMP NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  edited_at TIMESTAMP NULL,
+  FOREIGN KEY (thread_id) REFERENCES direct_threads(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_direct_messages_thread_time
+  ON direct_messages (thread_id, created_at);
+CREATE TABLE IF NOT EXISTS group_conversations (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64),
+  title VARCHAR(140) NOT NULL,
+  description TEXT,
+  created_by VARCHAR(64) NOT NULL,
+  is_archived BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS group_conversation_members (
+  group_id VARCHAR(64) NOT NULL,
+  user_id VARCHAR(64) NOT NULL,
+  role VARCHAR(24) NOT NULL DEFAULT 'member',
+  muted BOOLEAN NOT NULL DEFAULT FALSE,
+  joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (group_id, user_id),
+  FOREIGN KEY (group_id) REFERENCES group_conversations(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS group_messages (
+  id VARCHAR(64) PRIMARY KEY,
+  group_id VARCHAR(64) NOT NULL,
+  sender_id VARCHAR(64) NOT NULL,
+  body TEXT NOT NULL,
+  mentions_json TEXT,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  edited_at TIMESTAMP NULL,
+  FOREIGN KEY (group_id) REFERENCES group_conversations(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_group_messages_group_time
+  ON group_messages (group_id, created_at);
+CREATE TABLE IF NOT EXISTS mention_notifications (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64),
+  mentioned_user_id VARCHAR(64) NOT NULL,
+  mentioned_handle VARCHAR(120) NOT NULL,
+  actor_id VARCHAR(64) NOT NULL,
+  source_type VARCHAR(32) NOT NULL,
+  source_id VARCHAR(64) NOT NULL,
+  context_label VARCHAR(160),
+  excerpt TEXT,
+  is_read BOOLEAN NOT NULL DEFAULT FALSE,
+  read_at TIMESTAMP NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_mention_user_read
+  ON mention_notifications (mentioned_user_id, is_read, created_at);
+CREATE TABLE IF NOT EXISTS activity_events (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64),
+  project_id VARCHAR(64),
+  actor_id VARCHAR(64) NOT NULL,
+  verb VARCHAR(64) NOT NULL,
+  entity_type VARCHAR(48) NOT NULL,
+  entity_id VARCHAR(64) NOT NULL,
+  summary TEXT NOT NULL,
+  metadata_json TEXT,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_activity_workspace_time
+  ON activity_events (workspace_id, created_at);
+
+CREATE INDEX IF NOT EXISTS idx_activity_project_time
+  ON activity_events (project_id, created_at);
+CREATE TABLE IF NOT EXISTS collaborative_documents (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64),
+  project_id VARCHAR(64),
+  title VARCHAR(180) NOT NULL,
+  content_text TEXT NOT NULL,
+  revision INT NOT NULL DEFAULT 1,
+  updated_by VARCHAR(64),
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS document_revisions (
+  id VARCHAR(64) PRIMARY KEY,
+  document_id VARCHAR(64) NOT NULL,
+  revision INT NOT NULL,
+  editor_id VARCHAR(64) NOT NULL,
+  summary VARCHAR(240),
+  content_snapshot TEXT NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (document_id) REFERENCES collaborative_documents(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS document_presence (
+  document_id VARCHAR(64) NOT NULL,
+  user_id VARCHAR(64) NOT NULL,
+  cursor_offset INT NOT NULL DEFAULT 0,
+  selection_length INT NOT NULL DEFAULT 0,
+  last_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (document_id, user_id),
+  FOREIGN KEY (document_id) REFERENCES collaborative_documents(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS shared_files (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64),
+  project_id VARCHAR(64),
+  channel_id VARCHAR(64),
+  uploaded_by VARCHAR(64) NOT NULL,
+  file_name VARCHAR(255) NOT NULL,
+  mime_type VARCHAR(128) NOT NULL,
+  size_bytes BIGINT NOT NULL DEFAULT 0,
+  storage_url TEXT NOT NULL,
+  preview_kind VARCHAR(32) NOT NULL DEFAULT 'binary',
+  preview_text TEXT,
+  download_count INT NOT NULL DEFAULT 0,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_shared_files_project_time
+  ON shared_files (project_id, created_at);
+CREATE TABLE IF NOT EXISTS scheduled_meetings (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64),
+  project_id VARCHAR(64),
+  organizer_id VARCHAR(64) NOT NULL,
+  title VARCHAR(180) NOT NULL,
+  agenda TEXT,
+  meeting_url TEXT,
+  starts_at TIMESTAMP NOT NULL,
+  ends_at TIMESTAMP NOT NULL,
+  timezone VARCHAR(64) NOT NULL DEFAULT 'UTC',
+  status VARCHAR(24) NOT NULL DEFAULT 'scheduled',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS meeting_attendees (
+  meeting_id VARCHAR(64) NOT NULL,
+  user_id VARCHAR(64) NOT NULL,
+  rsvp_status VARCHAR(24) NOT NULL DEFAULT 'pending',
+  responded_at TIMESTAMP NULL,
+  PRIMARY KEY (meeting_id, user_id),
+  FOREIGN KEY (meeting_id) REFERENCES scheduled_meetings(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_meetings_project_start
+  ON scheduled_meetings (project_id, starts_at);
