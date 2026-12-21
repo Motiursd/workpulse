@@ -7,7 +7,7 @@ describe("Integration Testing: DB schema & seed assets", () => {
     const schemaPath = path.resolve("server/db/schema.sql");
     const sql = fs.readFileSync(schemaPath, "utf8");
     const tables = sql.match(/CREATE TABLE/gi) || [];
-    expect(tables.length).toBe(19);
+    expect(tables.length).toBe(35);
   });
 
   test("seedPermissions module is present", () => {
