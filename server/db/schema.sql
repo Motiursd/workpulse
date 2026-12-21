@@ -461,3 +461,127 @@ CREATE TABLE IF NOT EXISTS meeting_attendees (
 
 CREATE INDEX IF NOT EXISTS idx_meetings_project_start
   ON scheduled_meetings (project_id, starts_at);
+CREATE TABLE IF NOT EXISTS workload_allocations (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
+  project_id VARCHAR(64),
+  user_id VARCHAR(64) NOT NULL,
+  task_id VARCHAR(64),
+  task_title VARCHAR(200) NOT NULL,
+  week_start DATE NOT NULL,
+  allocated_hours DECIMAL(6,2) NOT NULL DEFAULT 0,
+  capacity_hours DECIMAL(6,2) NOT NULL DEFAULT 40,
+  status VARCHAR(24) NOT NULL DEFAULT 'active',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_workload_user_week
+  ON workload_allocations (user_id, week_start);
+CREATE TABLE IF NOT EXISTS team_capacity_plans (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
+  project_id VARCHAR(64),
+  sprint_name VARCHAR(120) NOT NULL,
+  start_date DATE NOT NULL,
+  end_date DATE NOT NULL,
+  total_capacity_hours DECIMAL(8,2) NOT NULL DEFAULT 0,
+  planned_hours DECIMAL(8,2) NOT NULL DEFAULT 0,
+  buffer_pct DECIMAL(5,2) NOT NULL DEFAULT 15,
+  created_by VARCHAR(64) NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS capacity_plan_members (
+  plan_id VARCHAR(64) NOT NULL,
+  user_id VARCHAR(64) NOT NULL,
+  available_hours DECIMAL(6,2) NOT NULL DEFAULT 40,
+  assigned_hours DECIMAL(6,2) NOT NULL DEFAULT 0,
+  PRIMARY KEY (plan_id, user_id),
+  FOREIGN KEY (plan_id) REFERENCES team_capacity_plans(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_capacity_plans_project_dates
+  ON team_capacity_plans (project_id, start_date, end_date);
+CREATE TABLE IF NOT EXISTS member_skills (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
+  user_id VARCHAR(64) NOT NULL,
+  skill_name VARCHAR(100) NOT NULL,
+  proficiency_level INT NOT NULL DEFAULT 3,
+  verified BOOLEAN NOT NULL DEFAULT FALSE,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (workspace_id, user_id, skill_name)
+);
+
+CREATE TABLE IF NOT EXISTS task_skill_assignments (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
+  project_id VARCHAR(64),
+  task_id VARCHAR(64) NOT NULL,
+  task_title VARCHAR(200) NOT NULL,
+  required_skills_json TEXT NOT NULL,
+  assigned_user_id VARCHAR(64) NOT NULL,
+  match_score DECIMAL(5,2) NOT NULL DEFAULT 0,
+  assigned_by VARCHAR(64) NOT NULL,
+  assigned_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_member_skills_lookup
+  ON member_skills (workspace_id, skill_name, proficiency_level);
+CREATE TABLE IF NOT EXISTS employee_availability (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
+  user_id VARCHAR(64) NOT NULL,
+  start_date DATE NOT NULL,
+  end_date DATE NOT NULL,
+  availability_type VARCHAR(24) NOT NULL DEFAULT 'available',
+  hours_per_day DECIMAL(4,2) NOT NULL DEFAULT 8,
+  note VARCHAR(255),
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_availability_user_dates
+  ON employee_availability (user_id, start_date, end_date);
+CREATE TABLE IF NOT EXISTS team_performance_snapshots (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
+  period_label VARCHAR(64) NOT NULL,
+  team_name VARCHAR(120) NOT NULL,
+  completed_tasks INT NOT NULL DEFAULT 0,
+  on_time_rate_pct DECIMAL(5,2) NOT NULL DEFAULT 0,
+  velocity_points INT NOT NULL DEFAULT 0,
+  avg_cycle_hours DECIMAL(6,2) NOT NULL DEFAULT 0,
+  recorded_by VARCHAR(64) NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_perf_workspace_period
+  ON team_performance_snapshots (workspace_id, period_label);
+CREATE TABLE IF NOT EXISTS custom_roles (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
+  role_key VARCHAR(64) NOT NULL,
+  name VARCHAR(120) NOT NULL,
+  description VARCHAR(255),
+  permissions_json TEXT NOT NULL,
+  is_system BOOLEAN NOT NULL DEFAULT FALSE,
+  created_by VARCHAR(64) NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (workspace_id, role_key)
+);
+
+CREATE TABLE IF NOT EXISTS custom_role_assignments (
+  workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
+  user_id VARCHAR(64) NOT NULL,
+  role_id VARCHAR(64) NOT NULL,
+  assigned_by VARCHAR(64) NOT NULL,
+  assigned_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (workspace_id, user_id, role_id),
+  FOREIGN KEY (role_id) REFERENCES custom_roles(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_custom_roles_workspace
+  ON custom_roles (workspace_id, role_key);
