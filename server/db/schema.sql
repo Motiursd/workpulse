@@ -585,3 +585,91 @@ CREATE TABLE IF NOT EXISTS custom_role_assignments (
 
 CREATE INDEX IF NOT EXISTS idx_custom_roles_workspace
   ON custom_roles (workspace_id, role_key);
+CREATE TABLE IF NOT EXISTS ai_project_plans (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
+  project_id VARCHAR(64),
+  goal TEXT NOT NULL,
+  duration_weeks INT NOT NULL DEFAULT 4,
+  milestones_json TEXT NOT NULL,
+  created_by VARCHAR(64) NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS ai_task_assignments (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
+  project_id VARCHAR(64),
+  task_title VARCHAR(200) NOT NULL,
+  required_skills_json TEXT NOT NULL,
+  recommended_user_id VARCHAR(64) NOT NULL,
+  confidence_score INT NOT NULL DEFAULT 80,
+  rationale TEXT NOT NULL,
+  created_by VARCHAR(64) NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_plans_workspace
+  ON ai_project_plans (workspace_id, created_at);
+CREATE TABLE IF NOT EXISTS ai_deadline_risks (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
+  project_id VARCHAR(64),
+  risk_level VARCHAR(24) NOT NULL DEFAULT 'medium',
+  risk_score INT NOT NULL DEFAULT 50,
+  factors_json TEXT NOT NULL,
+  mitigation TEXT NOT NULL,
+  created_by VARCHAR(64) NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS ai_project_summaries (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
+  project_id VARCHAR(64),
+  period_label VARCHAR(64) NOT NULL DEFAULT 'current-sprint',
+  summary_text TEXT NOT NULL,
+  highlights_json TEXT NOT NULL,
+  created_by VARCHAR(64) NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS ai_meeting_notes (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
+  meeting_title VARCHAR(200) NOT NULL,
+  key_points_json TEXT NOT NULL,
+  action_items_json TEXT NOT NULL,
+  created_by VARCHAR(64) NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS ai_workload_analyses (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
+  project_id VARCHAR(64),
+  overloaded_members_json TEXT NOT NULL,
+  balance_score INT NOT NULL DEFAULT 75,
+  recommendations_json TEXT NOT NULL,
+  created_by VARCHAR(64) NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS ai_productivity_recommendations (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
+  focus_area VARCHAR(64) NOT NULL DEFAULT 'delivery',
+  recommendations_json TEXT NOT NULL,
+  expected_gain_pct INT NOT NULL DEFAULT 15,
+  created_by VARCHAR(64) NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS ai_reports (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
+  report_type VARCHAR(64) NOT NULL DEFAULT 'executive',
+  title VARCHAR(200) NOT NULL,
+  markdown_body TEXT NOT NULL,
+  metrics_json TEXT NOT NULL,
+  created_by VARCHAR(64) NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
