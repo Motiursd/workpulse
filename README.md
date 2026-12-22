@@ -1,19 +1,19 @@
 # WorkPulse
 
-WorkPulse is a responsive team collaboration and project management web application built with a React frontend, a modular Node.js/Express backend (`server/index.js` / `server/app.js`), and a relational MySQL database. It enables teams to manage projects, organize tasks, track deadlines, monitor progress, and use optional AI assistance with rate limiting and request logging.
+WorkPulse is a responsive team collaboration and project management web application built with a React frontend, a modular Node.js/Express backend (`server/index.js` / `server/app.js`), and a relational PostgreSQL database. It enables teams to manage projects, organize tasks, track deadlines, monitor progress, and use optional AI assistance with rate limiting and request logging.
 
 ## Live Deployment
 
 - **Application & Frontend URL:** https://workpulse-production-f9de1d0e.up.railway.app
 - **Login Page:** https://workpulse-production-f9de1d0e.up.railway.app/login
 - **Health Check Endpoint:** https://workpulse-production-f9de1d0e.up.railway.app/health (`{"status":"ok"}`)
-- **Hosting Infrastructure:** Railway (`workpulse` Node.js service + `MySQL` database service, running on port `5000`)
+- **Hosting Infrastructure:** Railway (`workpulse` Node.js service + `PostgreSQL` database service, running on port `5000`)
 
 ## Tech Stack
 
 - **Frontend:** HTML5, CSS3, JavaScript, React (responsive UI views, authentication, context providers & workspace flows)
 - **Backend:** Node.js, Express (`server/` modular structure with `routes`, `controllers`, `middleware`, and `services`)
-- **Database:** MySQL (schema documented in `docs/DATABASE_SCHEMA.md`)
+- **Database:** PostgreSQL (schema documented in `docs/DATABASE_SCHEMA.md`)
 - **Testing:** Automated backend & UI test suites (`server/ai.test.js`, `server/health.test.js`, `server/management.test.js`, `server/us04.test.js`, and `tests/`)
 
 ## Key Features
@@ -29,7 +29,7 @@ WorkPulse is a responsive team collaboration and project management web applicat
 workpulse/
 ├── .github/                  # CI/CD workflows & repository automation
 ├── docs/                     # Database schema, SRS, UML/ER diagrams & API docs
-├── server/                   # Backend (Node.js + Express + MySQL)
+├── server/                   # Backend (Node.js + Express + PostgreSQL)
 │   ├── controllers/          # Request handlers (AI, projects, tasks, team)
 │   ├── db/                   # Schema helpers & database utilities
 │   ├── middleware/           # Rate limiting, HTTP helpers & RBAC
@@ -69,7 +69,7 @@ workpulse/
    npm install
    ```
 2. **Configure environment variables:**
-   Copy `.env.example` to `.env` and set your MySQL, auth, and AI API values.
+   Copy `.env.example` to `.env` and set your PostgreSQL, auth, and AI API values.
 3. **Run tests:**
    ```bash
    npm test
