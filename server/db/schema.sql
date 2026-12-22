@@ -683,7 +683,7 @@ CREATE TABLE IF NOT EXISTS workflow_rules (
   actions_json TEXT NOT NULL,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_by VARCHAR(64) NOT NULL,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS workflow_assignment_rules (
@@ -694,7 +694,7 @@ CREATE TABLE IF NOT EXISTS workflow_assignment_rules (
   assignee_pool_json TEXT NOT NULL,
   cursor_index INT NOT NULL DEFAULT 0,
   updated_by VARCHAR(64) NOT NULL,
-  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE TABLE IF NOT EXISTS workflow_status_transitions (
   id VARCHAR(64) PRIMARY KEY,
@@ -704,7 +704,7 @@ CREATE TABLE IF NOT EXISTS workflow_status_transitions (
   to_status VARCHAR(32) NOT NULL,
   trigger_event VARCHAR(64) NOT NULL,
   updated_by VARCHAR(64) NOT NULL,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS workflow_deadline_reminders (
@@ -715,8 +715,8 @@ CREATE TABLE IF NOT EXISTS workflow_deadline_reminders (
   lead_hours INT NOT NULL DEFAULT 24,
   channel VARCHAR(32) NOT NULL DEFAULT 'in_app',
   status VARCHAR(24) NOT NULL DEFAULT 'scheduled',
-  scheduled_for TIMESTAMP NOT NULL,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  scheduled_for TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE TABLE IF NOT EXISTS workflow_approvals (
   id VARCHAR(64) PRIMARY KEY,
@@ -726,8 +726,8 @@ CREATE TABLE IF NOT EXISTS workflow_approvals (
   approver_user_id VARCHAR(64) NOT NULL,
   status VARCHAR(24) NOT NULL DEFAULT 'pending',
   note TEXT,
-  decided_at TIMESTAMP,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  decided_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS workflow_trigger_runs (
@@ -738,5 +738,43 @@ CREATE TABLE IF NOT EXISTS workflow_trigger_runs (
   payload_json TEXT NOT NULL,
   executed_actions_json TEXT NOT NULL,
   status VARCHAR(24) NOT NULL DEFAULT 'completed',
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS otp_challenges (
+  email_normalized TEXT PRIMARY KEY,
+  purpose TEXT NOT NULL DEFAULT 'login',
+  code_hash TEXT NOT NULL,
+  verified BOOLEAN NOT NULL DEFAULT FALSE,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  expires_at TIMESTAMPTZ NOT NULL,
+  verified_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_otp_challenges_expires
+  ON otp_challenges (expires_at);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id BIGSERIAL PRIMARY KEY,
+  workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL,
+  actor_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  actor_email TEXT,
+  action TEXT NOT NULL,
+  resource_type TEXT NOT NULL DEFAULT 'auth',
+  resource_id TEXT,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  ip_address TEXT,
+  user_agent TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_workspace_time
+  ON audit_logs (workspace_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_actor_time
+  ON audit_logs (actor_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_action_time
+  ON audit_logs (action, created_at DESC);
