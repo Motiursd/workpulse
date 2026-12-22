@@ -8,11 +8,33 @@ import ConfirmDialog from "../components/ConfirmDialog";
 
 const ADMIN_EMAIL = "motiur0883@gmail.com";
 const SETTINGS_STORAGE_KEY = "workpulse_workspace_settings_v1";
+const KANBAN_PREFS_KEY = "workpulse_kanban_prefs_v1";
+
 const LEGACY_PROJECT_NAMES = new Set([
   "website development",
   "mobile app design",
   "database management",
 ]);
+
+const DEFAULT_COLUMNS = [
+  { key: "Todo", label: "Todo", accent: "#64748b", wipLimit: 0, collapsed: false },
+  {
+    key: "In Progress",
+    label: "In Progress",
+    accent: "#2563eb",
+    wipLimit: 4,
+    collapsed: false,
+  },
+  {
+    key: "Completed",
+    label: "Completed",
+    accent: "#16a34a",
+    wipLimit: 0,
+    collapsed: false,
+  },
+];
+
+const BUILT_IN_STATUS_KEYS = new Set(["Todo", "In Progress", "Completed"]);
 
 function checkIsAdmin(user) {
   const role = String(user?.role || "").trim().toLowerCase();
@@ -64,6 +86,36 @@ function getWorkspacePrefs() {
   }
 }
 
+function loadKanbanPrefs(fallbackCompact = false) {
+  try {
+    const raw = localStorage.getItem(KANBAN_PREFS_KEY);
+    if (!raw) {
+      return { columns: DEFAULT_COLUMNS, compactCards: fallbackCompact };
+    }
+    const parsed = JSON.parse(raw);
+    const cols =
+      Array.isArray(parsed?.columns) && parsed.columns.length > 0
+        ? parsed.columns.map((c, idx) => ({
+            key: String(c.key || `Column-${idx + 1}`),
+            label: String(c.label || c.key || `Column ${idx + 1}`),
+            accent: c.accent || "#475569",
+            wipLimit: Math.max(0, Math.min(50, Number(c.wipLimit) || 0)),
+            collapsed: Boolean(c.collapsed),
+          }))
+        : DEFAULT_COLUMNS;
+
+    return {
+      columns: cols,
+      compactCards:
+        typeof parsed?.compactCards === "boolean"
+          ? parsed.compactCards
+          : fallbackCompact,
+    };
+  } catch {
+    return { columns: DEFAULT_COLUMNS, compactCards: fallbackCompact };
+  }
+}
+
 const buildEmptyTaskForm = (
   defaultPriority = "Medium",
   defaultProject = "WorkPulse Core Platform"
@@ -78,12 +130,6 @@ const buildEmptyTaskForm = (
 
 const statusOrder = ["Todo", "In Progress", "Completed"];
 
-const KANBAN_COLUMNS = [
-  { key: "Todo", label: "Todo", accent: "#64748b" },
-  { key: "In Progress", label: "In Progress", accent: "#2563eb" },
-  { key: "Completed", label: "Completed", accent: "#16a34a" },
-];
-
 const PRIORITY_RANK = {
   high: 3,
   medium: 2,
@@ -97,12 +143,19 @@ const PRIORITY_STYLES = {
 };
 
 function normalizeBoardStatus(status) {
-  const s = String(status || "").trim().toLowerCase();
+  const raw = String(status || "").trim();
+  const s = raw.toLowerCase();
   if (s === "completed" || s === "done" || s === "shipped") return "Completed";
-  if (s === "in progress" || s === "in-progress" || s === "doing" || s === "review") {
+  if (
+    s === "in progress" ||
+    s === "in-progress" ||
+    s === "doing" ||
+    s === "review"
+  ) {
     return "In Progress";
   }
-  return "Todo";
+  if (s === "todo" || s === "backlog" || s === "") return "Todo";
+  return raw;
 }
 
 function getDueState(task) {
@@ -176,6 +229,24 @@ const Tasks = () => {
 
   const prefs = useMemo(() => getWorkspacePrefs(), []);
 
+  const [kanbanPrefs, setKanbanPrefs] = useState(() =>
+    loadKanbanPrefs(prefs.compactCards)
+  );
+  const [showBoardSettings, setShowBoardSettings] = useState(false);
+  const [newColName, setNewColName] = useState("");
+  const [newColWip, setNewColWip] = useState(3);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(KANBAN_PREFS_KEY, JSON.stringify(kanbanPrefs));
+    } catch {
+      // ignore storage write failures
+    }
+  }, [kanbanPrefs]);
+
+  const columns = kanbanPrefs.columns;
+  const isCompactCards = kanbanPrefs.compactCards;
+
   const primaryProjectName = useMemo(() => {
     if (Array.isArray(projects) && projects.length > 0 && projects[0]?.name) {
       return projects[0].name;
@@ -238,6 +309,76 @@ const Tasks = () => {
   }, [safeTasks, isAdmin, currentUser]);
 
   const displayError = localError || error;
+
+  const handleAddColumn = (e) => {
+    e.preventDefault();
+    const label = newColName.trim();
+    if (!label) return;
+    if (
+      columns.some(
+        (c) =>
+          c.key.toLowerCase() === label.toLowerCase() ||
+          c.label.toLowerCase() === label.toLowerCase()
+      )
+    ) {
+      showToast("A column with that name already exists.", "error");
+      return;
+    }
+
+    const wipLimit = Math.max(0, Math.min(50, Number(newColWip) || 0));
+    setKanbanPrefs((prev) => ({
+      ...prev,
+      columns: [
+        ...prev.columns,
+        {
+          key: label,
+          label,
+          accent: "#7c3aed",
+          wipLimit,
+          collapsed: false,
+        },
+      ],
+    }));
+    setNewColName("");
+    setNewColWip(3);
+    showToast(`Added "${label}" column.`, "info");
+  };
+
+  const handleRemoveColumn = (colKey) => {
+    if (BUILT_IN_STATUS_KEYS.has(colKey)) return;
+    setKanbanPrefs((prev) => ({
+      ...prev,
+      columns: prev.columns.filter((c) => c.key !== colKey),
+    }));
+    showToast(`Removed "${colKey}" column.`, "info");
+  };
+
+  const handleUpdateWipLimit = (colKey, value) => {
+    const wipLimit = Math.max(0, Math.min(50, Number(value) || 0));
+    setKanbanPrefs((prev) => ({
+      ...prev,
+      columns: prev.columns.map((c) =>
+        c.key === colKey ? { ...c, wipLimit } : c
+      ),
+    }));
+  };
+
+  const handleToggleCollapse = (colKey) => {
+    setKanbanPrefs((prev) => ({
+      ...prev,
+      columns: prev.columns.map((c) =>
+        c.key === colKey ? { ...c, collapsed: !c.collapsed } : c
+      ),
+    }));
+  };
+
+  const handleResetBoardPrefs = () => {
+    setKanbanPrefs({
+      columns: DEFAULT_COLUMNS,
+      compactCards: prefs.compactCards,
+    });
+    showToast("Kanban board reset to defaults.", "info");
+  };
 
   const handleToggleForm = () => {
     if (!isAdmin) {
@@ -319,7 +460,10 @@ const Tasks = () => {
     if (!task) return;
     const currentNormalized = normalizeBoardStatus(task.status);
     const currentIndex = statusOrder.indexOf(currentNormalized);
-    const nextStatus = statusOrder[(currentIndex + 1) % statusOrder.length];
+    const nextStatus =
+      currentIndex >= 0
+        ? statusOrder[(currentIndex + 1) % statusOrder.length]
+        : "Todo";
     await applyTaskStatus(task, nextStatus);
   };
 
@@ -447,17 +591,22 @@ const Tasks = () => {
   ]);
 
   const groupedTasks = useMemo(() => {
-    const buckets = {
-      Todo: [],
-      "In Progress": [],
-      Completed: [],
-    };
+    const buckets = {};
+    columns.forEach((col) => {
+      buckets[col.key] = [];
+    });
+    if (!buckets.Todo) buckets.Todo = [];
+
     filteredTasks.forEach((task) => {
       const bucketKey = normalizeBoardStatus(task.status);
-      buckets[bucketKey].push(task);
+      if (!buckets[bucketKey]) {
+        buckets.Todo.push(task);
+      } else {
+        buckets[bucketKey].push(task);
+      }
     });
     return buckets;
-  }, [filteredTasks]);
+  }, [filteredTasks, columns]);
 
   const stats = useMemo(() => {
     return {
@@ -504,7 +653,7 @@ const Tasks = () => {
           <h1>{isAdmin ? "Tasks" : "My Tasks"}</h1>
           <p className="dashboard-subtitle">
             {isAdmin
-              ? "Drag cards across Kanban columns, manage priorities and deadlines, or switch to list view."
+              ? "Drag cards across Kanban columns, enforce WIP limits, customize board layout, or switch to list view."
               : "Live view of tasks assigned to your account."}
           </p>
         </div>
@@ -525,6 +674,15 @@ const Tasks = () => {
               List View
             </button>
           </div>
+
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => setShowBoardSettings((v) => !v)}
+          >
+            {showBoardSettings ? "Hide Board Settings" : "Board Settings"}
+          </button>
+
           {isAdmin && (
             <button
               type="button"
@@ -536,6 +694,139 @@ const Tasks = () => {
           )}
         </div>
       </div>
+
+      {showBoardSettings && (
+        <div className="dashboard-card" style={{ marginBottom: "16px" }}>
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              gap: "12px",
+              alignItems: "center",
+              justifyContent: "space-between",
+            }}
+          >
+            <form
+              onSubmit={handleAddColumn}
+              style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}
+            >
+              <input
+                type="text"
+                value={newColName}
+                onChange={(e) => setNewColName(e.target.value)}
+                placeholder="New column (e.g. QA Review)"
+                style={{
+                  padding: "7px 10px",
+                  borderRadius: "8px",
+                  border: "1px solid #cbd5e1",
+                  fontSize: "13px",
+                }}
+              />
+              <label style={{ fontSize: "12px", color: "#475569" }}>
+                WIP:{" "}
+                <input
+                  type="number"
+                  min={0}
+                  max={50}
+                  value={newColWip}
+                  onChange={(e) => setNewColWip(e.target.value)}
+                  style={{
+                    width: "56px",
+                    padding: "6px",
+                    borderRadius: "8px",
+                    border: "1px solid #cbd5e1",
+                    fontSize: "13px",
+                  }}
+                />
+              </label>
+              <button type="submit" className="btn-primary">
+                + Add Column
+              </button>
+            </form>
+
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() =>
+                  setKanbanPrefs((prev) => ({
+                    ...prev,
+                    compactCards: !prev.compactCards,
+                  }))
+                }
+              >
+                {isCompactCards ? "Comfortable Cards" : "Compact Cards"}
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={handleResetBoardPrefs}
+              >
+                Reset Board
+              </button>
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              gap: "10px",
+              marginTop: "12px",
+              paddingTop: "12px",
+              borderTop: "1px solid #e2e8f0",
+            }}
+          >
+            {columns.map((col) => (
+              <div
+                key={col.key}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  padding: "6px 10px",
+                  borderRadius: "8px",
+                  border: "1px solid #e2e8f0",
+                  backgroundColor: "#f8fafc",
+                  fontSize: "12px",
+                }}
+              >
+                <strong style={{ color: "#0f172a" }}>{col.label}</strong>
+                <span>WIP</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={50}
+                  value={col.wipLimit}
+                  onChange={(e) => handleUpdateWipLimit(col.key, e.target.value)}
+                  style={{
+                    width: "48px",
+                    padding: "3px 5px",
+                    borderRadius: "6px",
+                    border: "1px solid #cbd5e1",
+                  }}
+                />
+                {!BUILT_IN_STATUS_KEYS.has(col.key) && (
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveColumn(col.key)}
+                    style={{
+                      border: "none",
+                      background: "transparent",
+                      color: "#dc2626",
+                      cursor: "pointer",
+                      fontWeight: 700,
+                    }}
+                    title="Remove column"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {displayError && (
         <div
@@ -748,9 +1039,11 @@ const Tasks = () => {
                   border: "1px solid #cbd5e1",
                 }}
               >
-                <option value="Todo">Todo</option>
-                <option value="In Progress">In Progress</option>
-                <option value="Completed">Completed</option>
+                {columns.map((col) => (
+                  <option key={col.key} value={col.key}>
+                    {col.label}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -821,9 +1114,10 @@ const Tasks = () => {
               alignItems: "start",
             }}
           >
-            {KANBAN_COLUMNS.map((col) => {
+            {columns.map((col) => {
               const items = groupedTasks[col.key] || [];
               const isDropTarget = dragOverColumn === col.key;
+              const isOverWip = col.wipLimit > 0 && items.length > col.wipLimit;
 
               return (
                 <div
@@ -835,10 +1129,12 @@ const Tasks = () => {
                     backgroundColor: isDropTarget ? "#eff6ff" : "#f8fafc",
                     border: isDropTarget
                       ? `2px dashed ${col.accent}`
+                      : isOverWip
+                      ? "1px solid #fca5a5"
                       : "1px solid #e2e8f0",
                     borderRadius: "12px",
                     padding: "12px",
-                    minHeight: "340px",
+                    minHeight: col.collapsed ? "auto" : "340px",
                     transition: "all 0.15s ease",
                   }}
                 >
@@ -847,207 +1143,252 @@ const Tasks = () => {
                       display: "flex",
                       justifyContent: "space-between",
                       alignItems: "center",
-                      marginBottom: "12px",
+                      gap: "6px",
+                      marginBottom: col.collapsed ? 0 : "12px",
                       paddingBottom: "8px",
-                      borderBottom: `2px solid ${col.accent}`,
+                      borderBottom: `2px solid ${isOverWip ? "#dc2626" : col.accent}`,
                     }}
                   >
-                    <span
+                    <button
+                      type="button"
+                      onClick={() => handleToggleCollapse(col.key)}
                       style={{
+                        border: "none",
+                        background: "transparent",
+                        padding: 0,
+                        cursor: "pointer",
                         fontSize: "13px",
                         fontWeight: 700,
                         color: "#0f172a",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "6px",
                       }}
                     >
-                      {col.label}
-                    </span>
-                    <span
-                      style={{
-                        fontSize: "12px",
-                        fontWeight: 700,
-                        padding: "2px 8px",
-                        borderRadius: "999px",
-                        backgroundColor: "#ffffff",
-                        border: "1px solid #cbd5e1",
-                        color: "#334155",
-                      }}
-                    >
-                      {items.length}
-                    </span>
-                  </div>
+                      <span>{col.collapsed ? "▸" : "▾"}</span>
+                      <span>{col.label}</span>
+                    </button>
 
-                  <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-                    {items.length === 0 ? (
-                      <div
+                    <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                      {isOverWip && (
+                        <span
+                          style={{
+                            fontSize: "10px",
+                            fontWeight: 700,
+                            padding: "2px 6px",
+                            borderRadius: "999px",
+                            backgroundColor: "#fef2f2",
+                            color: "#b91c1c",
+                            border: "1px solid #fecaca",
+                          }}
+                        >
+                          WIP Exceeded
+                        </span>
+                      )}
+                      <span
                         style={{
-                          padding: "24px 12px",
-                          textAlign: "center",
                           fontSize: "12px",
-                          color: "#94a3b8",
-                          border: "1px dashed #cbd5e1",
-                          borderRadius: "8px",
+                          fontWeight: 700,
+                          padding: "2px 8px",
+                          borderRadius: "999px",
+                          backgroundColor: "#ffffff",
+                          border: "1px solid #cbd5e1",
+                          color: isOverWip ? "#b91c1c" : "#334155",
                         }}
                       >
-                        Drop task here
-                      </div>
-                    ) : (
-                      items.map((task, idx) => {
-                        const priorityLabel = task.priority || "Medium";
-                        const pStyle =
-                          PRIORITY_STYLES[priorityLabel] || PRIORITY_STYLES.Medium;
-                        const projectLabel = resolveTaskProjectName(task.project);
-                        const dueState = getDueState(task);
-                        const isDragging = String(draggedTaskId) === String(task.id);
-                        const isUpdating = updatingStatusId === task.id;
+                        {col.wipLimit > 0
+                          ? `${items.length}/${col.wipLimit}`
+                          : items.length}
+                      </span>
+                    </div>
+                  </div>
 
-                        return (
-                          <div
-                            key={task.id ?? idx}
-                            draggable={isAdmin && !isUpdating}
-                            onDragStart={(e) => handleDragStart(e, task)}
-                            onDragEnd={handleDragEnd}
-                            style={{
-                              backgroundColor: "#ffffff",
-                              border: "1px solid #e2e8f0",
-                              borderRadius: "10px",
-                              padding: prefs.compactCards ? "10px" : "12px",
-                              boxShadow: "0 1px 3px rgba(15, 23, 42, 0.06)",
-                              opacity: isDragging || isUpdating ? 0.65 : 1,
-                              cursor: isAdmin ? "grab" : "default",
-                            }}
-                          >
+                  {!col.collapsed && (
+                    <div
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: isCompactCards ? "7px" : "10px",
+                      }}
+                    >
+                      {items.length === 0 ? (
+                        <div
+                          style={{
+                            padding: "24px 12px",
+                            textAlign: "center",
+                            fontSize: "12px",
+                            color: "#94a3b8",
+                            border: "1px dashed #cbd5e1",
+                            borderRadius: "8px",
+                          }}
+                        >
+                          Drop task here
+                        </div>
+                      ) : (
+                        items.map((task, idx) => {
+                          const priorityLabel = task.priority || "Medium";
+                          const pStyle =
+                            PRIORITY_STYLES[priorityLabel] ||
+                            PRIORITY_STYLES.Medium;
+                          const projectLabel = resolveTaskProjectName(
+                            task.project
+                          );
+                          const dueState = getDueState(task);
+                          const isDragging =
+                            String(draggedTaskId) === String(task.id);
+                          const isUpdating = updatingStatusId === task.id;
+
+                          return (
                             <div
+                              key={task.id ?? idx}
+                              draggable={isAdmin && !isUpdating}
+                              onDragStart={(e) => handleDragStart(e, task)}
+                              onDragEnd={handleDragEnd}
                               style={{
-                                display: "flex",
-                                justifyContent: "space-between",
-                                alignItems: "center",
-                                gap: "6px",
-                                flexWrap: "wrap",
-                                marginBottom: "8px",
+                                backgroundColor: "#ffffff",
+                                border: "1px solid #e2e8f0",
+                                borderRadius: "10px",
+                                padding: isCompactCards ? "9px 10px" : "12px",
+                                boxShadow: "0 1px 3px rgba(15, 23, 42, 0.06)",
+                                opacity: isDragging || isUpdating ? 0.65 : 1,
+                                cursor: isAdmin ? "grab" : "default",
                               }}
                             >
-                              <span
+                              <div
                                 style={{
-                                  fontSize: "11px",
-                                  fontWeight: 700,
-                                  padding: "2px 8px",
-                                  borderRadius: "999px",
-                                  backgroundColor: pStyle.bg,
-                                  color: pStyle.color,
-                                  border: `1px solid ${pStyle.border}`,
+                                  display: "flex",
+                                  justifyContent: "space-between",
+                                  alignItems: "center",
+                                  gap: "6px",
+                                  flexWrap: "wrap",
+                                  marginBottom: "8px",
                                 }}
                               >
-                                {priorityLabel}
-                              </span>
-
-                              {dueState && (
                                 <span
                                   style={{
                                     fontSize: "11px",
-                                    fontWeight: 600,
+                                    fontWeight: 700,
                                     padding: "2px 8px",
                                     borderRadius: "999px",
-                                    backgroundColor: dueState.bg,
-                                    color: dueState.color,
-                                    border: `1px solid ${dueState.border}`,
+                                    backgroundColor: pStyle.bg,
+                                    color: pStyle.color,
+                                    border: `1px solid ${pStyle.border}`,
                                   }}
                                 >
-                                  {dueState.text}
+                                  {priorityLabel}
                                 </span>
-                              )}
-                            </div>
 
-                            <h4
-                              style={{
-                                margin: "0 0 6px",
-                                fontSize: "14px",
-                                fontWeight: 700,
-                                color: "#0f172a",
-                              }}
-                            >
-                              {task.title || "Untitled Task"}
-                            </h4>
-
-                            <div
-                              style={{
-                                fontSize: "12px",
-                                color: "#64748b",
-                                marginBottom: "10px",
-                              }}
-                            >
-                              <div>{projectLabel}</div>
-                              <div>
-                                Assignee:{" "}
-                                <strong style={{ color: "#334155" }}>
-                                  {task.assignee || "Unassigned"}
-                                </strong>
+                                {dueState && (
+                                  <span
+                                    style={{
+                                      fontSize: "11px",
+                                      fontWeight: 600,
+                                      padding: "2px 8px",
+                                      borderRadius: "999px",
+                                      backgroundColor: dueState.bg,
+                                      color: dueState.color,
+                                      border: `1px solid ${dueState.border}`,
+                                    }}
+                                  >
+                                    {dueState.text}
+                                  </span>
+                                )}
                               </div>
-                              {task.dueDate && <div>Due: {task.dueDate}</div>}
-                            </div>
 
-                            <div
-                              style={{
-                                display: "flex",
-                                justifyContent: "space-between",
-                                alignItems: "center",
-                                gap: "6px",
-                                flexWrap: "wrap",
-                                paddingTop: "8px",
-                                borderTop: "1px solid #f1f5f9",
-                              }}
-                            >
-                              {isAdmin ? (
-                                <select
-                                  value={normalizeBoardStatus(task.status)}
-                                  disabled={isUpdating}
-                                  onChange={(e) =>
-                                    applyTaskStatus(task, e.target.value)
-                                  }
-                                  style={{
-                                    fontSize: "11px",
-                                    padding: "4px 6px",
-                                    borderRadius: "6px",
-                                    border: "1px solid #cbd5e1",
-                                    backgroundColor: "#f8fafc",
-                                    color: "#0f172a",
-                                  }}
-                                >
-                                  <option value="Todo">Todo</option>
-                                  <option value="In Progress">In Progress</option>
-                                  <option value="Completed">Completed</option>
-                                </select>
-                              ) : (
-                                <span
-                                  className={`status-badge ${getStatusBadgeClass(
-                                    task.status
-                                  )}`}
-                                >
-                                  {normalizeBoardStatus(task.status)}
-                                </span>
-                              )}
+                              <h4
+                                style={{
+                                  margin: "0 0 6px",
+                                  fontSize: "14px",
+                                  fontWeight: 700,
+                                  color: "#0f172a",
+                                }}
+                              >
+                                {task.title || "Untitled Task"}
+                              </h4>
 
-                              {isAdmin && (
-                                <button
-                                  type="button"
-                                  className="btn-secondary"
-                                  disabled={deletingId === task.id}
-                                  onClick={() => requestDeleteTask(task)}
-                                  style={{
-                                    color: "#dc2626",
-                                    borderColor: "#fecaca",
-                                    padding: "4px 8px",
-                                    fontSize: "11px",
-                                  }}
-                                >
-                                  {deletingId === task.id ? "..." : "Delete"}
-                                </button>
-                              )}
+                              <div
+                                style={{
+                                  fontSize: "12px",
+                                  color: "#64748b",
+                                  marginBottom: "10px",
+                                }}
+                              >
+                                <div>{projectLabel}</div>
+                                <div>
+                                  Assignee:{" "}
+                                  <strong style={{ color: "#334155" }}>
+                                    {task.assignee || "Unassigned"}
+                                  </strong>
+                                </div>
+                                {task.dueDate && <div>Due: {task.dueDate}</div>}
+                              </div>
+
+                              <div
+                                style={{
+                                  display: "flex",
+                                  justifyContent: "space-between",
+                                  alignItems: "center",
+                                  gap: "6px",
+                                  flexWrap: "wrap",
+                                  paddingTop: "8px",
+                                  borderTop: "1px solid #f1f5f9",
+                                }}
+                              >
+                                {isAdmin ? (
+                                  <select
+                                    value={normalizeBoardStatus(task.status)}
+                                    disabled={isUpdating}
+                                    onChange={(e) =>
+                                      applyTaskStatus(task, e.target.value)
+                                    }
+                                    style={{
+                                      fontSize: "11px",
+                                      padding: "4px 6px",
+                                      borderRadius: "6px",
+                                      border: "1px solid #cbd5e1",
+                                      backgroundColor: "#f8fafc",
+                                      color: "#0f172a",
+                                    }}
+                                  >
+                                    {columns.map((c) => (
+                                      <option key={c.key} value={c.key}>
+                                        {c.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                ) : (
+                                  <span
+                                    className={`status-badge ${getStatusBadgeClass(
+                                      task.status
+                                    )}`}
+                                  >
+                                    {normalizeBoardStatus(task.status)}
+                                  </span>
+                                )}
+
+                                {isAdmin && (
+                                  <button
+                                    type="button"
+                                    className="btn-secondary"
+                                    disabled={deletingId === task.id}
+                                    onClick={() => requestDeleteTask(task)}
+                                    style={{
+                                      color: "#dc2626",
+                                      borderColor: "#fecaca",
+                                      padding: "4px 8px",
+                                      fontSize: "11px",
+                                    }}
+                                  >
+                                    {deletingId === task.id ? "..." : "Delete"}
+                                  </button>
+                                )}
+                              </div>
                             </div>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -1066,7 +1407,7 @@ const Tasks = () => {
                   key={task.id ?? idx}
                   className="project-item"
                   style={
-                    prefs.compactCards ? { padding: "10px 14px" } : undefined
+                    isCompactCards ? { padding: "10px 14px" } : undefined
                   }
                 >
                   <div className="project-info">
