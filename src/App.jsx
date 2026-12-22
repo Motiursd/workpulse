@@ -1,4 +1,4 @@
-﻿import React from "react";
+import React from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 
 import { ThemeProvider } from "./context/ThemeContext";
@@ -16,6 +16,7 @@ import Tasks from "./pages/Tasks";
 import Team from "./pages/Team";
 import Calendar from "./pages/Calendar";
 import Settings from "./pages/Settings";
+import AuditLogs from "./pages/AuditLogs";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
 
@@ -80,6 +81,14 @@ function App() {
                       <PublicOnlyRoute>
                         <Register />
                       </PublicOnlyRoute>
+                    }
+                  />
+                  <Route
+                    path="/audit-logs"
+                    element={
+                      <ProtectedWorkspace>
+                        <AuditLogs />
+                      </ProtectedWorkspace>
                     }
                   />
 
