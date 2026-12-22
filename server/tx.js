@@ -1,30 +1,16 @@
-import { query } from './db.js';
+import { pool } from './db.js';
 
-export async function runTransaction(queries, queryFn = query) {
-  await queryFn('BEGIN');
+export async function withTransaction(fn) {
+  const client = await pool.connect();
   try {
-    const results = [];
-    for (const item of queries) {
-      const sql = typeof item === 'string' ? item : item.sql;
-      const params = typeof item === 'string' ? [] : item.params || [];
-      results.push(await queryFn(sql, params));
-    }
-    await queryFn('COMMIT');
-    return results;
-  } catch (err) {
-    await queryFn('ROLLBACK').catch(() => {});
-    throw err;
-  }
-}
-
-export async function withTransaction(work, queryFn = query) {
-  await queryFn('BEGIN');
-  try {
-    const result = await work(queryFn);
-    await queryFn('COMMIT');
+    await client.query('BEGIN');
+    const result = await fn(client);
+    await client.query('COMMIT');
     return result;
   } catch (err) {
-    await queryFn('ROLLBACK').catch(() => {});
+    await client.query('ROLLBACK').catch(() => {});
     throw err;
+  } finally {
+    client.release();
   }
 }
