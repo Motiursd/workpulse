@@ -1,7 +1,33 @@
 import { forbidden } from '../errors.js';
+import { query } from '../db.js';
 
 const auditLogs = [];
 const MAX_AUDIT_LOGS = 500;
+
+async function persistAuditLogToDb(entry) {
+  try {
+    await query(
+      `INSERT INTO audit_logs (
+         request_id, actor_id, actor_email, action, resource_type, resource_id, meta, created_at
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::timestamptz)`,
+      [
+        entry.requestId,
+        entry.actorId,
+        entry.actorEmail,
+        entry.action,
+        entry.resourceType,
+        entry.resourceId,
+        JSON.stringify(entry.meta || {}),
+        entry.timestamp,
+      ]
+    );
+  } catch (err) {
+    if (process.env.NODE_ENV !== 'test') {
+      console.warn('[Audit DB] Failed to persist audit log:', err?.message || err);
+    }
+  }
+}
 
 export function recordAuditLog({
   actorId = null,
@@ -32,11 +58,25 @@ export function recordAuditLog({
     console.log('[Audit]', JSON.stringify(entry));
   }
 
+  void persistAuditLogToDb(entry);
+
   return entry;
 }
 
-export function getAuditLogs(limit = 100) {
-  return auditLogs.slice(-Math.max(1, Math.min(limit, MAX_AUDIT_LOGS)));
+export async function getAuditLogs(limit = 100) {
+  const safeLimit = Math.max(1, Math.min(Number(limit) || 100, MAX_AUDIT_LOGS));
+  try {
+    const res = await query(
+      `SELECT id, request_id, actor_id, actor_email, action, resource_type, resource_id, meta, created_at
+       FROM audit_logs
+       ORDER BY created_at DESC, id DESC
+       LIMIT $1`,
+      [safeLimit]
+    );
+    return res.rows.reverse();
+  } catch {
+    return auditLogs.slice(-safeLimit);
+  }
 }
 
 export function verifySameOriginForCookieAuth(allowedOrigins = []) {
