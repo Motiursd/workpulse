@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import express from 'express';
+import searchRoutes from './routes/searchRoutes.js';
 import cors from 'cors';
 import helmet from 'helmet';
 import { OAuth2Client } from 'google-auth-library';
@@ -1086,6 +1087,7 @@ export function createApp(clientUrl, options = {}) {
   );
 
   app.use('/api', apiNotFound);
+  app.use('/api/search', searchRoutes);
 
   if (fs.existsSync(distDir)) {
     app.use(express.static(distDir));
