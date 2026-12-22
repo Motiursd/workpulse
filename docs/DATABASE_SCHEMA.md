@@ -1,4 +1,4 @@
-# WorkPulse Database Schema Blueprint (MySQL)
+# WorkPulse Database Schema Blueprint (PostgreSQL)
 
 ## 1. `users`
 - `id` (INT, PK, AUTO_INCREMENT)

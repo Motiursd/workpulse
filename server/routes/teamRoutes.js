@@ -6,10 +6,10 @@ import {
 } from '../management.js';
 
 import {
-  listTeam,
-  getTeamMember,
-  saveTeamMember,
-  deleteTeamMember,
+  listMembers,
+  getMember,
+  saveMember,
+  deleteMember,
 } from '../controllers/teamController.js';
 
 import {
@@ -183,8 +183,8 @@ const ALLOWED_BODY_KEYS = [
   'capacity',
 ];
 
-router.get('/', requireAuth, normalizeTeamQuery, listTeam);
-router.get('/:id', requireAuth, validateMemberId, getTeamMember);
+router.get('/', requireAuth, normalizeTeamQuery, listMembers);
+router.get('/:id', requireAuth, validateMemberId, getMember);
 router.post(
   '/',
   requireAuth,
@@ -192,7 +192,7 @@ router.post(
   rejectUnknownFields(ALLOWED_BODY_KEYS),
   normalizeTeamPayload,
   createMemberCheck,
-  saveTeamMember
+  saveMember
 );
 router.patch(
   '/:id',
@@ -202,8 +202,8 @@ router.patch(
   rejectUnknownFields(ALLOWED_BODY_KEYS),
   normalizeTeamPayload,
   patchMemberCheck,
-  saveTeamMember
+  saveMember
 );
-router.delete('/:id', requireAuth, requireAdmin, validateMemberId, deleteTeamMember);
+router.delete('/:id', requireAuth, requireAdmin, validateMemberId, deleteMember);
 
 export default router;
