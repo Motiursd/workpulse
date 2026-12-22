@@ -56,11 +56,38 @@ try {
   appVersion = '0.0.0';
 }
 
-const JWT_SECRET =
-  process.env.JWT_SECRET || 'dev_workpulse_jwt_secret_change_in_prod';
-const JWT_REFRESH_SECRET =
-  process.env.JWT_REFRESH_SECRET ||
-  'dev_workpulse_refresh_secret_change_in_prod';
+const isProduction = process.env.NODE_ENV === 'production';
+
+function resolveAuthSecret(envName, fallbackEnvName, devFallback) {
+  const configured = String(
+    process.env[envName] ||
+      (fallbackEnvName ? process.env[fallbackEnvName] : '') ||
+      ''
+  ).trim();
+
+  if (isProduction) {
+    if (!configured || configured.length < 16) {
+      throw new Error(
+        `FATAL: ${envName} must be set (min 16 characters) in production environment.`
+      );
+    }
+    return configured;
+  }
+
+  return configured || devFallback;
+}
+
+const JWT_SECRET = resolveAuthSecret(
+  'JWT_SECRET',
+  'AUTH_SECRET',
+  'dev_workpulse_jwt_secret_change_in_prod'
+);
+const JWT_REFRESH_SECRET = resolveAuthSecret(
+  'JWT_REFRESH_SECRET',
+  null,
+  'dev_workpulse_refresh_secret_change_in_prod'
+);
+
 const GOOGLE_CLIENT_ID = String(process.env.GOOGLE_CLIENT_ID || '').trim();
 const ADMIN_EMAILS = String(process.env.ADMIN_EMAILS || 'motiur0883@gmail.com')
   .split(',')
@@ -70,8 +97,9 @@ const ADMIN_EMAILS = String(process.env.ADMIN_EMAILS || 'motiur0883@gmail.com')
 const googleClient = new OAuth2Client(GOOGLE_CLIENT_ID || undefined);
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-const OTP_TTL_MS = 5 * 60 * 1000;
-const RESET_TTL_MS = 15 * 60 * 1000;
+const OTP_TTL_MINUTES = 5;
+const RESET_TTL_MINUTES = 15;
+const MAX_OTP_ATTEMPTS = 5;
 
 function resolveRole(email, requestedRole = 'member') {
   const normalized = normalizeEmail(email);
@@ -207,10 +235,6 @@ async function trySendEmailViaSmtp({ to, code, purpose }) {
 
 export function createApp(clientUrl, options = {}) {
   const app = express();
-  const otpStore = new Map();
-  const resetStore = new Map();
-  const revokedJtis = new Set();
-
   const { healthQuery = query, ...aiOptions } = options;
 
   app.set('trust proxy', 1);
@@ -300,6 +324,44 @@ export function createApp(clientUrl, options = {}) {
   app.locals.tasks = new Map();
   app.locals.team = new Map();
 
+  async function isTokenRevoked(jti) {
+    if (!jti) return false;
+    try {
+      const res = await query(
+        `SELECT 1 FROM revoked_tokens WHERE jti = $1 AND expires_at > NOW() LIMIT 1`,
+        [jti]
+      );
+      return res.rowCount > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  async function revokeTokenJti(
+    jti,
+    userId = null,
+    tokenType = 'access',
+    expSeconds = null
+  ) {
+    if (!jti) return;
+    const expiresAtIso = new Date(
+      (expSeconds || Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60) * 1000
+    ).toISOString();
+    try {
+      await ensureWorkpulseSchema();
+      await query(
+        `INSERT INTO revoked_tokens (jti, user_id, token_type, expires_at)
+         VALUES ($1, $2, $3, $4::timestamptz)
+         ON CONFLICT (jti) DO NOTHING`,
+        [jti, userId, tokenType, expiresAtIso]
+      );
+    } catch (err) {
+      if (process.env.NODE_ENV !== 'test') {
+        console.warn('[Revoked JTI] Failed to persist:', err?.message || err);
+      }
+    }
+  }
+
   async function issueAuthSession(userRow) {
     const role = resolveRole(userRow.email, userRow.role);
     const safeUser = {
@@ -359,7 +421,7 @@ export function createApp(clientUrl, options = {}) {
       }
 
       const decoded = verifyToken(token, JWT_SECRET);
-      if (!decoded?.sub || (decoded.jti && revokedJtis.has(decoded.jti))) {
+      if (!decoded?.sub || (decoded.jti && (await isTokenRevoked(decoded.jti)))) {
         req.user = null;
         return next();
       }
@@ -517,7 +579,6 @@ export function createApp(clientUrl, options = {}) {
       }
 
       const code = generateSixDigitOtp();
-      const expiresAt = Date.now() + OTP_TTL_MS;
 
       const smtpResult = await trySendEmailViaSmtp({ to: email, code, purpose });
       if (!smtpResult.sent) {
@@ -532,17 +593,30 @@ export function createApp(clientUrl, options = {}) {
         });
       }
 
-      otpStore.set(email, {
-        code,
-        purpose,
-        expiresAt,
-        verified: false,
-      });
+      await query(
+        `INSERT INTO auth_otps (
+           email, purpose, code_hash, attempts, max_attempts, verified, verified_at, expires_at, updated_at
+         )
+         VALUES (
+           $1, $2, $3, 0, $4, FALSE, NULL,
+           NOW() + ($5 || ' minutes')::interval, NOW()
+         )
+         ON CONFLICT (email) DO UPDATE SET
+           purpose = EXCLUDED.purpose,
+           code_hash = EXCLUDED.code_hash,
+           attempts = 0,
+           max_attempts = EXCLUDED.max_attempts,
+           verified = FALSE,
+           verified_at = NULL,
+           expires_at = EXCLUDED.expires_at,
+           updated_at = NOW()`,
+        [email, purpose, hashToken(code), MAX_OTP_ATTEMPTS, OTP_TTL_MINUTES]
+      );
 
       return res.json({
         ok: true,
         email,
-        expiresInSeconds: 300,
+        expiresInSeconds: OTP_TTL_MINUTES * 60,
         emailSent: true,
         message: `6-digit verification code sent to ${email}. Check your inbox or spam folder.`,
       });
@@ -556,6 +630,8 @@ export function createApp(clientUrl, options = {}) {
 
   async function handleVerifyOtp(req, res) {
     try {
+      await ensureWorkpulseSchema();
+
       const email = normalizeEmail(req.body?.email);
       const code = String(req.body?.code || '').trim();
 
@@ -571,31 +647,49 @@ export function createApp(clientUrl, options = {}) {
           .json({ error: 'Please enter the 6-digit verification code.' });
       }
 
-      const record = otpStore.get(email);
-      if (!record || !record.code) {
+      const found = await query(
+        `SELECT email, code_hash, attempts, max_attempts, verified, expires_at
+         FROM auth_otps
+         WHERE email = $1
+         LIMIT 1`,
+        [email]
+      );
+      const record = found.rows[0];
+      if (!record || !record.code_hash) {
         return res.status(400).json({
           error: 'No verification code found. Please request a new code.',
         });
       }
 
-      if (Date.now() > record.expiresAt) {
-        otpStore.delete(email);
+      if (new Date(record.expires_at).getTime() <= Date.now()) {
+        await query(`DELETE FROM auth_otps WHERE email = $1`, [email]);
         return res.status(400).json({
           error: 'Verification code expired. Please request a new code.',
         });
       }
 
-      if (record.code !== code) {
+      if (record.attempts >= record.max_attempts) {
+        return res.status(429).json({
+          error: 'Too many invalid verification attempts. Please request a new code.',
+        });
+      }
+
+      if (record.code_hash !== hashToken(code)) {
+        await query(
+          `UPDATE auth_otps SET attempts = attempts + 1, updated_at = NOW() WHERE email = $1`,
+          [email]
+        );
         return res.status(400).json({
           error: 'Invalid 6-digit verification code. Please check and try again.',
         });
       }
 
-      otpStore.set(email, {
-        ...record,
-        verified: true,
-        verifiedAt: Date.now(),
-      });
+      await query(
+        `UPDATE auth_otps
+         SET verified = TRUE, verified_at = NOW(), updated_at = NOW()
+         WHERE email = $1`,
+        [email]
+      );
 
       return res.json({
         ok: true,
@@ -616,7 +710,9 @@ export function createApp(clientUrl, options = {}) {
       await ensureWorkpulseSchema();
       const email = normalizeEmail(req.body?.email);
       if (!email || !EMAIL_REGEX.test(email)) {
-        return res.status(400).json({ error: 'Please enter a valid email address.' });
+        return res
+          .status(400)
+          .json({ error: 'Please enter a valid email address.' });
       }
 
       const existingUser = await findUserByEmail(email);
@@ -628,8 +724,11 @@ export function createApp(clientUrl, options = {}) {
       }
 
       const code = generateSixDigitOtp();
-      const expiresAt = Date.now() + RESET_TTL_MS;
-      const smtpResult = await trySendEmailViaSmtp({ to: email, code, purpose: 'reset' });
+      const smtpResult = await trySendEmailViaSmtp({
+        to: email,
+        code,
+        purpose: 'reset',
+      });
       if (!smtpResult.sent) {
         return res.status(smtpResult.configured ? 502 : 503).json({
           error: smtpResult.configured
@@ -638,7 +737,22 @@ export function createApp(clientUrl, options = {}) {
         });
       }
 
-      resetStore.set(email, { codeHash: hashToken(code), expiresAt });
+      await query(
+        `INSERT INTO password_reset_tokens (
+           email, code_hash, attempts, max_attempts, expires_at, used_at
+         )
+         VALUES (
+           $1, $2, 0, $3, NOW() + ($4 || ' minutes')::interval, NULL
+         )
+         ON CONFLICT (email) DO UPDATE SET
+           code_hash = EXCLUDED.code_hash,
+           attempts = 0,
+           max_attempts = EXCLUDED.max_attempts,
+           expires_at = EXCLUDED.expires_at,
+           used_at = NULL`,
+        [email, hashToken(code), MAX_OTP_ATTEMPTS, RESET_TTL_MINUTES]
+      );
+
       recordAuditLog({
         actorId: existingUser.id,
         actorEmail: existingUser.email,
@@ -648,12 +762,14 @@ export function createApp(clientUrl, options = {}) {
       });
       return res.json({
         ok: true,
-        expiresInSeconds: 900,
+        expiresInSeconds: RESET_TTL_MINUTES * 60,
         message: 'Password reset code sent to your email.',
       });
     } catch (err) {
       console.error('[POST /api/auth/forgot-password]', err);
-      return res.status(500).json({ error: 'Could not process password reset request.' });
+      return res
+        .status(500)
+        .json({ error: 'Could not process password reset request.' });
     }
   }
 
@@ -665,23 +781,55 @@ export function createApp(clientUrl, options = {}) {
       const newPassword = String(req.body?.newPassword || '');
 
       if (!email || !EMAIL_REGEX.test(email) || !/^\d{6}$/.test(code)) {
-        return res.status(400).json({ error: 'Valid email and 6-digit code are required.' });
+        return res
+          .status(400)
+          .json({ error: 'Valid email and 6-digit code are required.' });
       }
       if (newPassword.length < 6) {
-        return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+        return res
+          .status(400)
+          .json({ error: 'Password must be at least 6 characters.' });
       }
 
-      const record = resetStore.get(email);
-      if (!record || Date.now() > record.expiresAt) {
-        resetStore.delete(email);
-        return res.status(400).json({ error: 'Reset code is invalid or expired.' });
+      const found = await query(
+        `SELECT email, code_hash, attempts, max_attempts, expires_at, used_at
+         FROM password_reset_tokens
+         WHERE email = $1
+         LIMIT 1`,
+        [email]
+      );
+      const record = found.rows[0];
+      if (
+        !record ||
+        record.used_at ||
+        new Date(record.expires_at).getTime() <= Date.now()
+      ) {
+        await query(`DELETE FROM password_reset_tokens WHERE email = $1`, [email]);
+        return res
+          .status(400)
+          .json({ error: 'Reset code is invalid or expired.' });
       }
-      if (record.codeHash !== hashToken(code)) {
+
+      if (record.attempts >= record.max_attempts) {
+        return res.status(429).json({
+          error: 'Too many invalid reset attempts. Please request a new code.',
+        });
+      }
+
+      if (record.code_hash !== hashToken(code)) {
+        await query(
+          `UPDATE password_reset_tokens SET attempts = attempts + 1 WHERE email = $1`,
+          [email]
+        );
         return res.status(400).json({ error: 'Invalid reset code.' });
       }
 
       const passwordHash = hashPassword(newPassword);
       const [updated] = await runTransaction([
+        {
+          sql: `UPDATE password_reset_tokens SET used_at = NOW() WHERE email = $1`,
+          params: [email],
+        },
         {
           sql: `UPDATE users
                 SET password_hash = $1, refresh_token = NULL, updated_at = NOW()
@@ -691,7 +839,6 @@ export function createApp(clientUrl, options = {}) {
         },
       ]);
 
-      resetStore.delete(email);
       const updatedId = updated?.rows?.[0]?.id;
       if (!updatedId) {
         return res.status(404).json({ error: 'Account not found.' });
@@ -704,7 +851,10 @@ export function createApp(clientUrl, options = {}) {
         resourceType: 'user',
         resourceId: updatedId,
       });
-      return res.json({ ok: true, message: 'Password updated. Please sign in again.' });
+      return res.json({
+        ok: true,
+        message: 'Password updated. Please sign in again.',
+      });
     } catch (err) {
       console.error('[POST /api/auth/reset-password]', err);
       return res.status(500).json({ error: 'Failed to reset password.' });
@@ -745,10 +895,18 @@ export function createApp(clientUrl, options = {}) {
         });
       }
 
-      const otpRecord = otpStore.get(email);
+      const otpRes = await query(
+        `SELECT verified, expires_at
+         FROM auth_otps
+         WHERE email = $1
+         LIMIT 1`,
+        [email]
+      );
+      const otpRecord = otpRes.rows[0];
       const otpVerified = Boolean(
         otpRecord?.verified &&
-          Date.now() <= (otpRecord?.expiresAt || 0) + 15 * 60 * 1000
+          Date.now() <=
+            new Date(otpRecord.expires_at).getTime() + 15 * 60 * 1000
       );
 
       if (!otpVerified) {
@@ -768,7 +926,7 @@ export function createApp(clientUrl, options = {}) {
         [id, name, email, passwordHash, role]
       );
 
-      otpStore.delete(email);
+      await query(`DELETE FROM auth_otps WHERE email = $1`, [email]);
       const session = await issueAuthSession(insertRes.rows[0]);
       setRefreshCookie(res, session.refreshToken);
       recordAuditLog({
@@ -944,7 +1102,7 @@ export function createApp(clientUrl, options = {}) {
       }
 
       const decoded = verifyToken(refreshToken, JWT_REFRESH_SECRET);
-      if (!decoded?.sub || (decoded.jti && revokedJtis.has(decoded.jti))) {
+      if (!decoded?.sub || (decoded.jti && (await isTokenRevoked(decoded.jti)))) {
         return res
           .status(401)
           .json({ error: 'Invalid or expired refresh token.' });
@@ -972,7 +1130,7 @@ export function createApp(clientUrl, options = {}) {
       }
 
       if (decoded.jti) {
-        revokedJtis.add(decoded.jti);
+        await revokeTokenJti(decoded.jti, userRow.id, 'refresh', decoded.exp);
       }
 
       const session = await issueAuthSession(userRow);
@@ -997,12 +1155,22 @@ export function createApp(clientUrl, options = {}) {
         : '';
       const decodedAccess = verifyToken(accessToken, JWT_SECRET);
       if (decodedAccess?.jti) {
-        revokedJtis.add(decodedAccess.jti);
+        await revokeTokenJti(
+          decodedAccess.jti,
+          decodedAccess.sub,
+          'access',
+          decodedAccess.exp
+        );
       }
 
       const decodedRefresh = verifyToken(refreshToken, JWT_REFRESH_SECRET);
       if (decodedRefresh?.jti) {
-        revokedJtis.add(decodedRefresh.jti);
+        await revokeTokenJti(
+          decodedRefresh.jti,
+          decodedRefresh.sub,
+          'refresh',
+          decodedRefresh.exp
+        );
       }
 
       if (refreshToken) {
