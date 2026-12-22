@@ -7,6 +7,9 @@ import React, {
   useRef,
   useState,
 } from "react";
+import apiClient, { apiRequest, getAuthToken } from "../services/apiClient";
+import { extractEntity, extractList } from "../services/responseNormalizer";
+
 import { useAuth } from "./AuthContext";
 import { useToast } from "./ToastContext";
 import { apiRequest } from "../services/apiClient";
@@ -319,6 +322,8 @@ export function AppProvider({ children }) {
     }
 
     const params = new URLSearchParams();
+    const token = getAuthToken();
+    if (token) params.set("token", token);
     if (user?.email) params.set("email", String(user.email).trim().toLowerCase());
     if (user?.name) params.set("name", String(user.name).trim());
     if (user?.role) params.set("role", String(user.role).trim());
@@ -327,7 +332,7 @@ export function AppProvider({ children }) {
     const streamUrl = `${API_BASE}/api/live/stream${
       queryString ? `?${queryString}` : ""
     }`;
-    const eventSource = new EventSource(streamUrl);
+    const eventSource = new EventSource(streamUrl, { withCredentials: true });
 
     const handleLiveUpdate = (event) => {
       try {
@@ -513,6 +518,7 @@ export function AppProvider({ children }) {
       updateProject,
       deleteProject,
       addTask,
+      updateTaskStatus,
       changeTaskStatus,
       deleteTask,
     }),
@@ -532,6 +538,7 @@ export function AppProvider({ children }) {
       updateProject,
       deleteProject,
       addTask,
+      updateTaskStatus,
       changeTaskStatus,
       deleteTask,
     ]
