@@ -27,6 +27,13 @@ import analyticsUtilizationRoutes from './analyticsUtilizationRoutes.js';
 import analyticsTimesheetRoutes from './analyticsTimesheetRoutes.js';
 import analyticsBillableRoutes from './analyticsBillableRoutes.js';
 import analyticsReportRoutes from './analyticsReportRoutes.js';
+import enterpriseWorkspaceRoutes from './enterpriseWorkspaceRoutes.js';
+import enterpriseOrgRoutes from './enterpriseOrgRoutes.js';
+import enterpriseBrandingRoutes from './enterpriseBrandingRoutes.js';
+import enterpriseInviteRoutes from './enterpriseInviteRoutes.js';
+import enterpriseBillingRoutes from './enterpriseBillingRoutes.js';
+import enterpriseDataPortRoutes from './enterpriseDataPortRoutes.js';
+import enterpriseAuditRoutes from './enterpriseAuditRoutes.js';
 
 const router = Router({ mergeParams: true });
 
@@ -63,6 +70,14 @@ router.use('/analytics', analyticsTimesheetRoutes);
 router.use('/analytics', analyticsBillableRoutes);
 router.use('/analytics', analyticsReportRoutes);
 
+router.use('/enterprise', enterpriseWorkspaceRoutes);
+router.use('/enterprise', enterpriseOrgRoutes);
+router.use('/enterprise', enterpriseBrandingRoutes);
+router.use('/enterprise', enterpriseInviteRoutes);
+router.use('/enterprise', enterpriseBillingRoutes);
+router.use('/enterprise', enterpriseDataPortRoutes);
+router.use('/enterprise', enterpriseAuditRoutes);
+
 router.use('/projects/:projectId/chat', teamChatRoutes);
 router.use('/projects/:projectId/docs', collaborativeDocRoutes);
 router.use('/projects/:projectId/files', fileShareRoutes);
@@ -84,5 +99,12 @@ router.use('/projects/:projectId/analytics', analyticsUtilizationRoutes);
 router.use('/projects/:projectId/analytics', analyticsTimesheetRoutes);
 router.use('/projects/:projectId/analytics', analyticsBillableRoutes);
 router.use('/projects/:projectId/analytics', analyticsReportRoutes);
+router.use('/projects/:projectId/enterprise', enterpriseWorkspaceRoutes);
+router.use('/projects/:projectId/enterprise', enterpriseOrgRoutes);
+router.use('/projects/:projectId/enterprise', enterpriseBrandingRoutes);
+router.use('/projects/:projectId/enterprise', enterpriseInviteRoutes);
+router.use('/projects/:projectId/enterprise', enterpriseBillingRoutes);
+router.use('/projects/:projectId/enterprise', enterpriseDataPortRoutes);
+router.use('/projects/:projectId/enterprise', enterpriseAuditRoutes);
 
 export default router;
