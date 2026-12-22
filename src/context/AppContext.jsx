@@ -12,16 +12,8 @@ import { extractEntity, extractList } from "../services/responseNormalizer";
 
 import { useAuth } from "./AuthContext";
 import { useToast } from "./ToastContext";
-import { apiRequest } from "../services/apiClient";
-import { extractEntity, extractList } from "../services/responseNormalizer";
 
 const AppContext = createContext(null);
-
-const DEFAULT_LOCAL_API = "http://localhost:5000";
-const LIVE_FALLBACK_URL = "https://workpulse-app-2026.onrender.com";
-const RAW_API_URL = String(
-  import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || ""
-).trim();
 
 function sanitizeUrl(raw) {
   if (!raw) return "";
