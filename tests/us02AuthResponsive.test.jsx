@@ -32,6 +32,42 @@ jest.mock("../src/services/authService", () => ({
   },
 }));
 
+jest.mock("../src/context/AppContext", () => {
+  const ReactLocal = require("react");
+  const value = {
+    projects: [],
+    tasks: [],
+    activityLogs: [],
+    onlineUsers: [],
+    onlineCount: 0,
+    onlineMembersCount: 0,
+    isAdmin: true,
+    loading: false,
+    error: "",
+    refreshAll: jest.fn(),
+    refreshOnlineUsers: jest.fn(),
+    addProject: jest.fn(),
+    updateProject: jest.fn(),
+    deleteProject: jest.fn(),
+    addTask: jest.fn(),
+    updateTaskStatus: jest.fn(),
+    changeTaskStatus: jest.fn(),
+    deleteTask: jest.fn(),
+  };
+  const MockAppContext = ReactLocal.createContext(value);
+
+  return {
+    __esModule: true,
+    default: MockAppContext,
+    AppProvider: ({ children }) => (
+      <MockAppContext.Provider value={value}>
+        {children}
+      </MockAppContext.Provider>
+    ),
+    useApp: () => ReactLocal.useContext(MockAppContext),
+  };
+});
+
 function renderWithProviders(ui) {
   return render(
     <ToastProvider>
