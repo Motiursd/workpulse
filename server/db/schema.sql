@@ -673,3 +673,70 @@ CREATE TABLE IF NOT EXISTS ai_reports (
   created_by VARCHAR(64) NOT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS workflow_rules (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
+  project_id VARCHAR(64),
+  name VARCHAR(200) NOT NULL,
+  trigger_type VARCHAR(64) NOT NULL,
+  trigger_config_json TEXT NOT NULL,
+  actions_json TEXT NOT NULL,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_by VARCHAR(64) NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS workflow_assignment_rules (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
+  project_id VARCHAR(64),
+  strategy VARCHAR(32) NOT NULL DEFAULT 'round_robin',
+  assignee_pool_json TEXT NOT NULL,
+  cursor_index INT NOT NULL DEFAULT 0,
+  updated_by VARCHAR(64) NOT NULL,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS workflow_status_transitions (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
+  task_id VARCHAR(64) NOT NULL,
+  from_status VARCHAR(32) NOT NULL,
+  to_status VARCHAR(32) NOT NULL,
+  trigger_event VARCHAR(64) NOT NULL,
+  updated_by VARCHAR(64) NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS workflow_deadline_reminders (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
+  task_id VARCHAR(64) NOT NULL,
+  recipient_user_id VARCHAR(64) NOT NULL,
+  lead_hours INT NOT NULL DEFAULT 24,
+  channel VARCHAR(32) NOT NULL DEFAULT 'in_app',
+  status VARCHAR(24) NOT NULL DEFAULT 'scheduled',
+  scheduled_for TIMESTAMP NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS workflow_approvals (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
+  entity_type VARCHAR(64) NOT NULL,
+  entity_id VARCHAR(64) NOT NULL,
+  approver_user_id VARCHAR(64) NOT NULL,
+  status VARCHAR(24) NOT NULL DEFAULT 'pending',
+  note TEXT,
+  decided_at TIMESTAMP,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS workflow_trigger_runs (
+  id VARCHAR(64) PRIMARY KEY,
+  workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
+  workflow_id VARCHAR(64),
+  trigger_name VARCHAR(120) NOT NULL,
+  payload_json TEXT NOT NULL,
+  executed_actions_json TEXT NOT NULL,
+  status VARCHAR(24) NOT NULL DEFAULT 'completed',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);

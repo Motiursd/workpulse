@@ -17,7 +17,9 @@ import aiPlanTaskRoutes from './aiPlanTaskRoutes.js';
 import aiRiskSummaryRoutes from './aiRiskSummaryRoutes.js';
 import aiMeetingWorkloadRoutes from './aiMeetingWorkloadRoutes.js';
 import aiProductivityReportRoutes from './aiProductivityReportRoutes.js';
-
+import workflowBuilderRoutes from './workflowBuilderRoutes.js';
+import workflowStatusReminderRoutes from './workflowStatusReminderRoutes.js';
+import workflowApprovalTriggerRoutes from './workflowApprovalTriggerRoutes.js';
 const router = Router({ mergeParams: true });
 
 router.use('/chat', teamChatRoutes);
@@ -52,5 +54,11 @@ router.use('/projects/:projectId/ai', aiPlanTaskRoutes);
 router.use('/projects/:projectId/ai', aiRiskSummaryRoutes);
 router.use('/projects/:projectId/ai', aiMeetingWorkloadRoutes);
 router.use('/projects/:projectId/ai', aiProductivityReportRoutes);
+router.use('/workflows', workflowBuilderRoutes);
+router.use('/workflows', workflowStatusReminderRoutes);
+router.use('/workflows', workflowApprovalTriggerRoutes);
 
+router.use('/projects/:projectId/workflows', workflowBuilderRoutes);
+router.use('/projects/:projectId/workflows', workflowStatusReminderRoutes);
+router.use('/projects/:projectId/workflows', workflowApprovalTriggerRoutes);
 export default router;
