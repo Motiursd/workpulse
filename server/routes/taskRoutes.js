@@ -185,5 +185,6 @@ router.post('/', requireAuth, requireAdmin, attachTaskActorMetadata, validateDat
 router.patch('/:id', requireAuth, requireAdmin, validateTaskId, validateDateRange, patchCheck, saveTask);
 router.patch('/:id/dates', requireAuth, requireAdmin, validateTaskId, validateDateRange, patchCheck, saveTask);
 router.delete('/:id', requireAuth, requireAdmin, validateTaskId, deleteTask);
+router.patch('/:id/status', requireAuth, updateTaskStatus);
 
 export default router;

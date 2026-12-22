@@ -7,6 +7,9 @@ import React, {
   useRef,
   useState,
 } from "react";
+import apiClient, { apiRequest, getAuthToken } from "../services/apiClient";
+import { extractEntity, extractList } from "../services/responseNormalizer";
+
 import { useAuth } from "./AuthContext";
 import { useToast } from "./ToastContext";
 
@@ -69,32 +72,6 @@ function checkIsAdmin(user) {
   return role === "admin" || email === ADMIN_EMAIL;
 }
 
-function buildAuthHeaders(currentUser, includeJson = false) {
-  const headers = {};
-  if (includeJson) {
-    headers["Content-Type"] = "application/json";
-  }
-  const email = String(currentUser?.email || "").trim().toLowerCase();
-  const role = String(currentUser?.role || "member").trim().toLowerCase();
-  if (email) {
-    headers["x-user-email"] = email;
-  }
-  if (role) {
-    headers["x-user-role"] = role;
-  }
-  return headers;
-}
-
-async function safeParseJson(res, fallbackMessage = "Invalid server response.") {
-  const text = await res.text();
-  if (!text) return null;
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new Error(fallbackMessage);
-  }
-}
-
 function formatActionLabel(entity, action, item) {
   const title = item?.title || item?.name || "an item";
   const actor = item?.assignee || item?.userEmail || "Team Member";
@@ -148,34 +125,34 @@ export function AppProvider({ children }) {
   }, []);
 
   const applyOnlineSnapshot = useCallback((snapshot) => {
-    const list = Array.isArray(snapshot?.onlineUsers) ? snapshot.onlineUsers : [];
+    const payload =
+      snapshot?.data && typeof snapshot.data === "object"
+        ? snapshot.data
+        : snapshot;
+    const list = Array.isArray(payload?.onlineUsers) ? payload.onlineUsers : [];
     const members = list.filter(
       (u) => String(u?.role || "").trim().toLowerCase() !== "admin"
     );
 
     setOnlineUsers(list);
     setOnlineCount(
-      typeof snapshot?.totalOnline === "number" ? snapshot.totalOnline : list.length
+      typeof payload?.totalOnline === "number" ? payload.totalOnline : list.length
     );
     setOnlineMembersCount(
-      typeof snapshot?.membersOnline === "number"
-        ? snapshot.membersOnline
+      typeof payload?.membersOnline === "number"
+        ? payload.membersOnline
         : members.length
     );
   }, []);
 
   const refreshOnlineUsers = useCallback(async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/online-users`, {
-        headers: buildAuthHeaders(user, false),
-      });
-      if (!res.ok) return;
-      const data = await safeParseJson(res);
+      const data = await apiClient.get("/online-users");
       if (data) applyOnlineSnapshot(data);
     } catch {
       // ignore transient presence fetch error
     }
-  }, [user, applyOnlineSnapshot]);
+  }, [applyOnlineSnapshot]);
 
   const sendHeartbeat = useCallback(
     async (currentUser) => {
@@ -183,19 +160,12 @@ export function AppProvider({ children }) {
       if (!email) return;
 
       try {
-        const res = await fetch(`${API_BASE}/api/auth/heartbeat`, {
-          method: "POST",
-          headers: buildAuthHeaders(currentUser, true),
-          body: JSON.stringify({
-            email,
-            name: currentUser?.name || "",
-            role: currentUser?.role || "member",
-          }),
+        const data = await apiClient.post("/auth/heartbeat", {
+          email,
+          name: currentUser?.name || "",
+          role: currentUser?.role || "member",
         });
-        if (res.ok) {
-          const data = await safeParseJson(res);
-          if (data) applyOnlineSnapshot(data);
-        }
+        if (data) applyOnlineSnapshot(data);
       } catch {
         // ignore heartbeat network error
       }
@@ -207,23 +177,13 @@ export function AppProvider({ children }) {
     setLoading(true);
     setError("");
     try {
-      const headers = buildAuthHeaders(user, false);
-      const [projRes, taskRes] = await Promise.all([
-        fetch(`${API_BASE}/api/projects`, { headers }),
-        fetch(`${API_BASE}/api/tasks`, { headers }),
+      const [projPayload, taskPayload] = await Promise.all([
+        apiClient.get("/projects"),
+        apiClient.get("/tasks"),
       ]);
 
-      if (!projRes.ok || !taskRes.ok) {
-        throw new Error("Failed to sync workspace data from server.");
-      }
-
-      const [projData, taskData] = await Promise.all([
-        safeParseJson(projRes, "Invalid JSON received from /api/projects."),
-        safeParseJson(taskRes, "Invalid JSON received from /api/tasks."),
-      ]);
-
-      const nextProjects = Array.isArray(projData) ? projData : [];
-      const nextTasks = Array.isArray(taskData) ? taskData : [];
+      const nextProjects = extractList(projPayload, ["projects", "items", "rows"]);
+      const nextTasks = extractList(taskPayload, ["tasks", "items", "rows"]);
 
       setProjects(nextProjects);
       setTasks(nextTasks);
@@ -260,7 +220,7 @@ export function AppProvider({ children }) {
     } finally {
       setLoading(false);
     }
-  }, [user, refreshOnlineUsers]);
+  }, [refreshOnlineUsers]);
 
   useEffect(() => {
     refreshAll();
@@ -310,6 +270,8 @@ export function AppProvider({ children }) {
     }
 
     const params = new URLSearchParams();
+    const token = getAuthToken();
+    if (token) params.set("token", token);
     if (user?.email) params.set("email", String(user.email).trim().toLowerCase());
     if (user?.name) params.set("name", String(user.name).trim());
     if (user?.role) params.set("role", String(user.role).trim());
@@ -318,7 +280,7 @@ export function AppProvider({ children }) {
     const streamUrl = `${API_BASE}/api/live/stream${
       queryString ? `?${queryString}` : ""
     }`;
-    const eventSource = new EventSource(streamUrl);
+    const eventSource = new EventSource(streamUrl, { withCredentials: true });
 
     const handleLiveUpdate = (event) => {
       try {
@@ -389,56 +351,27 @@ export function AppProvider({ children }) {
         assignee: user?.name || "Team Member",
       };
 
-      const res = await fetch(`${API_BASE}/api/projects`, {
-        method: "POST",
-        headers: buildAuthHeaders(user, true),
-        body: JSON.stringify(payload),
-      });
-
-      if (!res.ok) {
-        const errData = await safeParseJson(res).catch(() => ({}));
-        throw new Error(errData?.error || "Failed to create project.");
-      }
-
-      const created = await safeParseJson(res, "Failed to parse created project.");
+      const res = await apiClient.post("/projects", payload);
+      const created = extractEntity(res, ["project"]);
       setProjects((prev) => [created, ...prev]);
       return created;
     },
     [user]
   );
 
-  const updateProject = useCallback(
-    async (id, updates) => {
-      const res = await fetch(`${API_BASE}/api/projects/${id}`, {
-        method: "PUT",
-        headers: buildAuthHeaders(user, true),
-        body: JSON.stringify(updates),
-      });
-      if (!res.ok) {
-        const errData = await safeParseJson(res).catch(() => ({}));
-        throw new Error(errData?.error || "Failed to update project.");
-      }
-      const updated = await safeParseJson(res, "Failed to parse updated project.");
-      setProjects((prev) => prev.map((p) => (p.id === id ? updated : p)));
-      return updated;
-    },
-    [user]
-  );
+  const updateProject = useCallback(async (id, updates) => {
+    const res = await apiClient.patch(`/projects/${id}`, updates);
+    const updated = extractEntity(res, ["project"]);
+    setProjects((prev) =>
+      prev.map((p) => (String(p.id) === String(id) ? { ...p, ...updated } : p))
+    );
+    return updated;
+  }, []);
 
-  const deleteProject = useCallback(
-    async (id) => {
-      const res = await fetch(`${API_BASE}/api/projects/${id}`, {
-        method: "DELETE",
-        headers: buildAuthHeaders(user, false),
-      });
-      if (!res.ok) {
-        const errData = await safeParseJson(res).catch(() => ({}));
-        throw new Error(errData?.error || "Failed to delete project.");
-      }
-      setProjects((prev) => prev.filter((p) => p.id !== id));
-    },
-    [user]
-  );
+  const deleteProject = useCallback(async (id) => {
+    await apiClient.delete(`/projects/${id}`);
+    setProjects((prev) => prev.filter((p) => String(p.id) !== String(id)));
+  }, []);
 
   const addTask = useCallback(
     async (taskInput) => {
@@ -449,40 +382,27 @@ export function AppProvider({ children }) {
         assignee: user?.name || "Team Member",
       };
 
-      const res = await fetch(`${API_BASE}/api/tasks`, {
-        method: "POST",
-        headers: buildAuthHeaders(user, true),
-        body: JSON.stringify(payload),
-      });
-
-      if (!res.ok) {
-        const errData = await safeParseJson(res).catch(() => ({}));
-        throw new Error(errData?.error || "Failed to create task.");
-      }
-      const created = await safeParseJson(res, "Failed to parse created task.");
+      const res = await apiClient.post("/tasks", payload);
+      const created = extractEntity(res, ["task"]);
       setTasks((prev) => [created, ...prev]);
       return created;
     },
     [user]
   );
 
-  const changeTaskStatus = useCallback(
-    async (id, status) => {
-      const res = await fetch(`${API_BASE}/api/tasks/${id}/status`, {
-        method: "PATCH",
-        headers: buildAuthHeaders(user, true),
-        body: JSON.stringify({ status }),
-      });
-      if (!res.ok) {
-        const errData = await safeParseJson(res).catch(() => ({}));
-        throw new Error(errData?.error || "Failed to update task status.");
-      }
-      const updated = await safeParseJson(res, "Failed to parse updated task.");
-      setTasks((prev) => prev.map((t) => (t.id === id ? updated : t)));
-      return updated;
-    },
-    [user]
-  );
+  const updateTaskStatus = useCallback(async (id, status) => {
+    const res = await apiRequest(`/tasks/${id}/status`, {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    });
+    const updated = extractEntity(res, ["task"]);
+    setTasks((prev) =>
+      prev.map((t) => (String(t.id) === String(id) ? { ...t, ...updated } : t))
+    );
+    return updated;
+  }, []);
+
+  const changeTaskStatus = updateTaskStatus;
 
   const deleteTask = useCallback(
     async (id) => {
@@ -494,17 +414,8 @@ export function AppProvider({ children }) {
         throw new Error("Only Admin can delete tasks.");
       }
 
-      const res = await fetch(`${API_BASE}/api/tasks/${id}`, {
-        method: "DELETE",
-        headers: buildAuthHeaders(user, true),
-      });
-
-      if (!res.ok) {
-        const data = await safeParseJson(res).catch(() => ({}));
-        throw new Error(data?.error || "Failed to delete task.");
-      }
-
-      setTasks((prev) => prev.filter((t) => t.id !== id));
+      await apiClient.delete(`/tasks/${id}`);
+      setTasks((prev) => prev.filter((t) => String(t.id) !== String(id)));
     },
     [user]
   );
@@ -526,6 +437,7 @@ export function AppProvider({ children }) {
       updateProject,
       deleteProject,
       addTask,
+      updateTaskStatus,
       changeTaskStatus,
       deleteTask,
     }),
@@ -545,6 +457,7 @@ export function AppProvider({ children }) {
       updateProject,
       deleteProject,
       addTask,
+      updateTaskStatus,
       changeTaskStatus,
       deleteTask,
     ]

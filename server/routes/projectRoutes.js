@@ -157,5 +157,7 @@ router.get('/:id', requireAuth, validateProjectId, getProject);
 router.post('/', requireAuth, requireAdmin, attachActorMetadata, createCheck, saveProject);
 router.patch('/:id', requireAuth, requireAdmin, validateProjectId, patchCheck, saveProject);
 router.delete('/:id', requireAuth, requireAdmin, validateProjectId, deleteProject);
+router.patch('/:id', requireAuth, updateProject);
+router.put('/:id', requireAuth, updateProject);
 
 export default router;
