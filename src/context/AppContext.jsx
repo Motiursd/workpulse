@@ -15,6 +15,12 @@ import { useToast } from "./ToastContext";
 
 const AppContext = createContext(null);
 
+const DEFAULT_LOCAL_API = "http://localhost:5000";
+const LIVE_FALLBACK_URL = "https://workpulse-app-2026.onrender.com";
+const RAW_API_URL = String(
+  import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || ""
+).trim();
+
 function sanitizeUrl(raw) {
   if (!raw) return "";
   const cleaned = String(raw)
@@ -473,6 +479,8 @@ export function AppProvider({ children }) {
     },
     [requestApi]
   );
+
+  const updateTaskStatus = changeTaskStatus;
 
   const deleteTask = useCallback(
     async (id) => {
