@@ -34,29 +34,39 @@ const Team = () => {
   } = useApp();
   const { showToast } = useToast();
 
-  const members = Array.isArray(teamMembers) ? teamMembers : [];
+  const members = useMemo(
+    () => (Array.isArray(teamMembers) ? teamMembers : []),
+    [teamMembers]
+  );
   const compactCards = Boolean(workspaceSettings?.compactCards);
 
   const [searchTerm, setSearchTerm] = useState("");
   const [roleFilter, setRoleFilter] = useState("All");
   const [statusFilter, setStatusFilter] = useState("All");
   const [showForm, setShowForm] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [busyMemberId, setBusyMemberId] = useState(null);
   const [pendingRemoveMember, setPendingRemoveMember] = useState(null);
   const [formData, setFormData] = useState(emptyMemberForm);
 
   const handleAddMember = async (e) => {
     e.preventDefault();
-    if (!formData.name.trim() || !formData.email.trim()) return;
+    if (submitting) return;
+
+    const trimmedName = formData.name.trim();
+    const trimmedEmail = formData.email.trim().toLowerCase();
+    if (!trimmedName || !trimmedEmail) return;
 
     const payload = {
-      name: formData.name.trim(),
-      email: formData.email.trim(),
+      name: trimmedName,
+      email: trimmedEmail,
       role: formData.role.trim() || "Member",
       department: formData.department.trim() || "General",
       status: formData.status === "On Leave" ? "On Leave" : "Active",
       activeTasks: 0,
     };
 
+    setSubmitting(true);
     try {
       if (typeof addTeamMember === "function") {
         await addTeamMember(payload);
@@ -65,20 +75,30 @@ const Team = () => {
       setShowForm(false);
       showToast(`${payload.name} added to team.`, "info");
     } catch (err) {
-      showToast(err?.message || "Failed to add team member.", "error");
+      const msg =
+        err?.status === 409
+          ? "Email already belongs to a team member."
+          : err?.message || "Failed to add team member.";
+      showToast(msg, "error");
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const handleToggleStatus = async (member) => {
-    if (!member) return;
+    if (!member || busyMemberId === member.id) return;
     const nextStatus = member.status === "Active" ? "On Leave" : "Active";
+
+    setBusyMemberId(member.id);
     try {
       if (typeof toggleTeamMemberStatus === "function") {
-        await toggleTeamMemberStatus(member.id);
+        await toggleTeamMemberStatus(member.id, nextStatus);
       }
-      showToast(`${member.name} is now ${nextStatus}.`, "info");
+      showToast(`${member.name || "Member"} is now ${nextStatus}.`, "info");
     } catch (err) {
       showToast(err?.message || "Failed to update status.", "error");
+    } finally {
+      setBusyMemberId(null);
     }
   };
 
@@ -97,9 +117,10 @@ const Team = () => {
       setPendingRemoveMember(null);
       return;
     }
-    if (!pendingRemoveMember) return;
-    const target = pendingRemoveMember;
+    if (!pendingRemoveMember || submitting) return;
 
+    const target = pendingRemoveMember;
+    setSubmitting(true);
     try {
       if (typeof removeTeamMember === "function") {
         await removeTeamMember(target.id);
@@ -108,6 +129,8 @@ const Team = () => {
       showToast(`${target.name || "Member"} removed from team.`, "info");
     } catch (err) {
       showToast(err?.message || "Failed to remove member.", "error");
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -118,9 +141,7 @@ const Team = () => {
   };
 
   const roles = useMemo(() => {
-    const uniqueRoles = new Set(
-      members.map((m) => m.role).filter(Boolean)
-    );
+    const uniqueRoles = new Set(members.map((m) => m.role).filter(Boolean));
     return ["All", ...uniqueRoles];
   }, [members]);
 
@@ -264,8 +285,8 @@ const Team = () => {
             </div>
 
             <div style={{ gridColumn: "1 / -1", display: "flex", justifyContent: "flex-end" }}>
-              <button type="submit" className="btn-primary">
-                Save Member
+              <button type="submit" className="btn-primary" disabled={submitting}>
+                {submitting ? "Saving..." : "Save Member"}
               </button>
             </div>
           </form>
@@ -351,6 +372,7 @@ const Team = () => {
               const displayEmail = member.email || "";
               const taskCount = Number(member.activeTasks ?? 0);
               const isActive = member.status === "Active";
+              const isBusy = busyMemberId === member.id;
 
               return (
                 <div
@@ -379,15 +401,17 @@ const Team = () => {
                     <button
                       type="button"
                       className="btn-secondary"
+                      disabled={isBusy}
                       onClick={() => handleToggleStatus(member)}
                     >
-                      Toggle Status
+                      {isBusy ? "Updating..." : "Toggle Status"}
                     </button>
 
                     {isAdmin && (
                       <button
                         type="button"
                         className="btn-secondary"
+                        disabled={submitting || isBusy}
                         onClick={() => requestRemoveMember(member)}
                         style={{ color: "#dc2626", borderColor: "#fecaca" }}
                       >
@@ -409,11 +433,11 @@ const Team = () => {
           message={`Remove "${
             pendingRemoveMember?.name || "this member"
           }" from the team? This action cannot be undone.`}
-          confirmLabel="Remove"
+          confirmLabel={submitting ? "Removing..." : "Remove"}
           cancelLabel="Cancel"
           danger={true}
           onConfirm={handleConfirmRemoveMember}
-          onCancel={() => setPendingRemoveMember(null)}
+          onCancel={() => !submitting && setPendingRemoveMember(null)}
         />
       )}
     </div>
