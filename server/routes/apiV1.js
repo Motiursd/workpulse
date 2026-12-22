@@ -20,6 +20,14 @@ import aiProductivityReportRoutes from './aiProductivityReportRoutes.js';
 import workflowBuilderRoutes from './workflowBuilderRoutes.js';
 import workflowStatusReminderRoutes from './workflowStatusReminderRoutes.js';
 import workflowApprovalTriggerRoutes from './workflowApprovalTriggerRoutes.js';
+import analyticsBurndownRoutes from './analyticsBurndownRoutes.js';
+import analyticsVelocityRoutes from './analyticsVelocityRoutes.js';
+import analyticsCostRoutes from './analyticsCostRoutes.js';
+import analyticsUtilizationRoutes from './analyticsUtilizationRoutes.js';
+import analyticsTimesheetRoutes from './analyticsTimesheetRoutes.js';
+import analyticsBillableRoutes from './analyticsBillableRoutes.js';
+import analyticsReportRoutes from './analyticsReportRoutes.js';
+
 const router = Router({ mergeParams: true });
 
 router.use('/chat', teamChatRoutes);
@@ -43,6 +51,18 @@ router.use('/ai', aiRiskSummaryRoutes);
 router.use('/ai', aiMeetingWorkloadRoutes);
 router.use('/ai', aiProductivityReportRoutes);
 
+router.use('/workflows', workflowBuilderRoutes);
+router.use('/workflows', workflowStatusReminderRoutes);
+router.use('/workflows', workflowApprovalTriggerRoutes);
+
+router.use('/analytics', analyticsBurndownRoutes);
+router.use('/analytics', analyticsVelocityRoutes);
+router.use('/analytics', analyticsCostRoutes);
+router.use('/analytics', analyticsUtilizationRoutes);
+router.use('/analytics', analyticsTimesheetRoutes);
+router.use('/analytics', analyticsBillableRoutes);
+router.use('/analytics', analyticsReportRoutes);
+
 router.use('/projects/:projectId/chat', teamChatRoutes);
 router.use('/projects/:projectId/docs', collaborativeDocRoutes);
 router.use('/projects/:projectId/files', fileShareRoutes);
@@ -54,11 +74,15 @@ router.use('/projects/:projectId/ai', aiPlanTaskRoutes);
 router.use('/projects/:projectId/ai', aiRiskSummaryRoutes);
 router.use('/projects/:projectId/ai', aiMeetingWorkloadRoutes);
 router.use('/projects/:projectId/ai', aiProductivityReportRoutes);
-router.use('/workflows', workflowBuilderRoutes);
-router.use('/workflows', workflowStatusReminderRoutes);
-router.use('/workflows', workflowApprovalTriggerRoutes);
-
 router.use('/projects/:projectId/workflows', workflowBuilderRoutes);
 router.use('/projects/:projectId/workflows', workflowStatusReminderRoutes);
 router.use('/projects/:projectId/workflows', workflowApprovalTriggerRoutes);
+router.use('/projects/:projectId/analytics', analyticsBurndownRoutes);
+router.use('/projects/:projectId/analytics', analyticsVelocityRoutes);
+router.use('/projects/:projectId/analytics', analyticsCostRoutes);
+router.use('/projects/:projectId/analytics', analyticsUtilizationRoutes);
+router.use('/projects/:projectId/analytics', analyticsTimesheetRoutes);
+router.use('/projects/:projectId/analytics', analyticsBillableRoutes);
+router.use('/projects/:projectId/analytics', analyticsReportRoutes);
+
 export default router;
