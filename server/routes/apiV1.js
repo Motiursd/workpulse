@@ -34,7 +34,16 @@ import enterpriseInviteRoutes from './enterpriseInviteRoutes.js';
 import enterpriseBillingRoutes from './enterpriseBillingRoutes.js';
 import enterpriseDataPortRoutes from './enterpriseDataPortRoutes.js';
 import enterpriseAuditRoutes from './enterpriseAuditRoutes.js';
-
+import securityAuthRoutes from './securityAuthRoutes.js';
+import securitySessionRoutes from './securitySessionRoutes.js';
+import securityDeviceRoutes from './securityDeviceRoutes.js';
+import securityAlertRoutes from './securityAlertRoutes.js';
+import securityPermissionRoutes from './securityPermissionRoutes.js';
+import securityBackupRoutes from './securityBackupRoutes.js';
+import securityRecoveryRoutes from './securityRecoveryRoutes.js';
+import securityMonitoringRoutes from './securityMonitoringRoutes.js';
+import securityVulnerabilityRoutes from './securityVulnerabilityRoutes.js';
+import securityRetentionRoutes from './securityRetentionRoutes.js';
 const router = Router({ mergeParams: true });
 
 router.use('/chat', teamChatRoutes);
@@ -106,5 +115,26 @@ router.use('/projects/:projectId/enterprise', enterpriseInviteRoutes);
 router.use('/projects/:projectId/enterprise', enterpriseBillingRoutes);
 router.use('/projects/:projectId/enterprise', enterpriseDataPortRoutes);
 router.use('/projects/:projectId/enterprise', enterpriseAuditRoutes);
+router.use('/security', securityAuthRoutes);
+router.use('/security', securitySessionRoutes);
+router.use('/security', securityDeviceRoutes);
+router.use('/security', securityAlertRoutes);
+router.use('/security', securityPermissionRoutes);
+router.use('/security', securityBackupRoutes);
+router.use('/security', securityRecoveryRoutes);
+router.use('/security', securityMonitoringRoutes);
+router.use('/security', securityVulnerabilityRoutes);
+router.use('/security', securityRetentionRoutes);
 
+// এবং project-scoped mount-এ:
+router.use('/projects/:projectId/security', securityAuthRoutes);
+router.use('/projects/:projectId/security', securitySessionRoutes);
+router.use('/projects/:projectId/security', securityDeviceRoutes);
+router.use('/projects/:projectId/security', securityAlertRoutes);
+router.use('/projects/:projectId/security', securityPermissionRoutes);
+router.use('/projects/:projectId/security', securityBackupRoutes);
+router.use('/projects/:projectId/security', securityRecoveryRoutes);
+router.use('/projects/:projectId/security', securityMonitoringRoutes);
+router.use('/projects/:projectId/security', securityVulnerabilityRoutes);
+router.use('/projects/:projectId/security', securityRetentionRoutes);
 export default router;
