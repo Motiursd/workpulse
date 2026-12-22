@@ -1,48 +1,81 @@
-import React from 'react';
+import React from "react";
+import { reportError } from "../services/errorTracker";
 
-export class ErrorBoundary extends React.Component {
+export default class ErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
-    this.state = { hasError: false, errorMessage: '' };
+    this.state = { hasError: false, errorMessage: "" };
   }
 
   static getDerivedStateFromError(error) {
-    return { hasError: true, errorMessage: error?.message || 'Unexpected error' };
+    return {
+      hasError: true,
+      errorMessage: error?.message || "Something went wrong while rendering.",
+    };
   }
 
   componentDidCatch(error, info) {
-    try {
-      navigator.sendBeacon?.(
-        '/api/errors',
-        JSON.stringify({
-          message: error?.message,
-          stack: error?.stack,
-          componentStack: info?.componentStack,
-          url: window.location.href,
-          timestamp: new Date().toISOString(),
-        })
-      );
-    } catch {
-      // ignore reporting failures
-    }
+    reportError(error, {
+      source: "react.ErrorBoundary",
+      componentStack: info?.componentStack || "",
+    });
   }
+
+  handleReload = () => {
+    this.setState({ hasError: false, errorMessage: "" });
+    window.location.reload();
+  };
 
   render() {
     if (this.state.hasError) {
       return (
-        <div role="alert" className="p-6 text-center">
-          <h2 className="text-lg font-semibold">Something went wrong</h2>
-          <p className="mt-2 text-sm text-slate-600">{this.state.errorMessage}</p>
-          <button
-            type="button"
-            onClick={() => window.location.reload()}
-            className="mt-4 rounded bg-slate-900 px-4 py-2 text-sm text-white"
+        <div
+          style={{
+            minHeight: "60vh",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 24,
+          }}
+        >
+          <div
+            style={{
+              maxWidth: 480,
+              width: "100%",
+              backgroundColor: "#ffffff",
+              border: "1px solid #fecaca",
+              borderRadius: 12,
+              padding: 24,
+              boxShadow: "0 10px 30px rgba(15, 23, 42, 0.08)",
+            }}
           >
-            Reload app
-          </button>
+            <h2 style={{ margin: "0 0 8px", color: "#991b1b", fontSize: 18 }}>
+              Something went wrong
+            </h2>
+            <p style={{ margin: "0 0 16px", color: "#475569", fontSize: 14 }}>
+              {this.state.errorMessage}
+            </p>
+            <div style={{ display: "flex", gap: 10 }}>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={this.handleReload}
+              >
+                Reload Page
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => this.setState({ hasError: false, errorMessage: "" })}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
         </div>
       );
     }
+
     return this.props.children;
   }
 }
