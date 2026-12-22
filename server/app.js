@@ -44,6 +44,16 @@ import { buildOpenApiSpec } from './utils/openApiSpec.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const distDir = path.resolve(__dirname, '..', 'dist');
+const packageJsonPath = path.resolve(__dirname, '..', 'package.json');
+const appBootedAt = new Date().toISOString();
+
+let appVersion = '0.0.0';
+try {
+  const pkgRaw = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
+  appVersion = pkgRaw?.version || '0.0.0';
+} catch {
+  appVersion = '0.0.0';
+}
 
 const JWT_SECRET =
   process.env.JWT_SECRET || 'dev_workpulse_jwt_secret_change_in_prod';
@@ -384,6 +394,23 @@ export function createApp(clientUrl, options = {}) {
     }
   }
 
+  function handleVersion(_req, res) {
+    const commitSha =
+      process.env.RAILWAY_GIT_COMMIT_SHA ||
+      process.env.GIT_COMMIT_SHA ||
+      process.env.COMMIT_SHA ||
+      process.env.RENDER_GIT_COMMIT ||
+      process.env.VERCEL_GIT_COMMIT_SHA ||
+      'unknown';
+
+    return res.json({
+      gitCommitSha: commitSha,
+      applicationVersion: appVersion,
+      buildTimestamp: process.env.BUILD_TIMESTAMP || appBootedAt,
+      environment: process.env.NODE_ENV || 'development',
+    });
+  }
+
   app.get('/health', async (_req, res) => {
     try {
       await healthQuery('SELECT 1');
@@ -413,6 +440,9 @@ export function createApp(clientUrl, options = {}) {
         .json({ status: 'error', error: err?.message || 'DB error' });
     }
   });
+
+  app.get('/version', handleVersion);
+  app.get('/api/version', handleVersion);
 
   app.get('/api/openapi.json', (_req, res) => {
     return res.json(buildOpenApiSpec());
@@ -1064,7 +1094,8 @@ export function createApp(clientUrl, options = {}) {
       if (
         req.path.startsWith('/api') ||
         req.path.startsWith('/auth') ||
-        req.path === '/health'
+        req.path === '/health' ||
+        req.path === '/version'
       ) {
         return next();
       }
