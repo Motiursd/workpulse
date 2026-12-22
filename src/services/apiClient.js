@@ -97,6 +97,11 @@ export function setRefreshToken(refreshToken) {
   }
 }
 
+export function clearAuthSession() {
+  setAuthToken(null);
+  setRefreshToken(null);
+}
+
 let activeRefreshPromise = null;
 
 async function refreshAccessTokenOnce() {
@@ -106,22 +111,29 @@ async function refreshAccessTokenOnce() {
 
   activeRefreshPromise = (async () => {
     const refreshToken = getRefreshToken();
-    if (!refreshToken) return null;
 
     try {
       const response = await fetch(`${BASE_URL}/auth/refresh`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refreshToken }),
+        credentials: 'include',
+        body: JSON.stringify(refreshToken ? { refreshToken } : {}),
       });
 
       if (!response.ok) return null;
 
       const data = await response.json().catch(() => null);
-      const nextToken = data?.accessToken || data?.token || null;
+      const payload = data?.data && typeof data.data === 'object' ? data.data : data;
+      const nextToken =
+        payload?.accessToken || payload?.token || data?.accessToken || null;
+      const nextRefresh =
+        payload?.refreshToken || data?.refreshToken || null;
 
       if (nextToken) {
         setAuthToken(nextToken);
+      }
+      if (nextRefresh) {
+        setRefreshToken(nextRefresh);
       }
       return nextToken;
     } catch {
@@ -157,7 +169,10 @@ export async function apiRequest(endpoint, options = {}) {
 
   const token = getAuthToken();
   const headers = new Headers(options.headers);
-  if (!headers.has('Content-Type') && !(options.body instanceof FormData)) {
+  const isFormData =
+    typeof FormData !== 'undefined' && options.body instanceof FormData;
+
+  if (!isFormData && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
   if (token && !headers.has('Authorization')) {
@@ -169,6 +184,7 @@ export async function apiRequest(endpoint, options = {}) {
   let response;
   try {
     response = await fetch(url, {
+      credentials: 'include',
       ...fetchOptions,
       headers,
     });
@@ -191,9 +207,9 @@ export async function apiRequest(endpoint, options = {}) {
         _retried: true,
       });
     }
-    setAuthToken(null);
+    clearAuthSession();
   } else if (response.status === 401 && normalizedEndpoint !== '/auth/logout') {
-    setAuthToken(null);
+    clearAuthSession();
   }
 
   const contentType = response.headers.get('content-type') || '';
@@ -216,6 +232,7 @@ export async function apiRequest(endpoint, options = {}) {
 
     const err = new Error(finalMessage);
     err.status = response.status;
+    err.payload = payload;
     err.data = payload;
     throw err;
   }
@@ -232,11 +249,47 @@ export async function apiRequest(endpoint, options = {}) {
   return payload;
 }
 
-export function post(endpoint, data) {
+function serializeBody(data) {
+  if (data === undefined) return undefined;
+  if (
+    (typeof FormData !== 'undefined' && data instanceof FormData) ||
+    typeof data === 'string'
+  ) {
+    return data;
+  }
+  return JSON.stringify(data);
+}
+
+export function get(endpoint, options = {}) {
+  return apiRequest(endpoint, { ...options, method: 'GET' });
+}
+
+export function post(endpoint, data, options = {}) {
   return apiRequest(endpoint, {
+    ...options,
     method: 'POST',
-    body: JSON.stringify(data),
+    body: serializeBody(data),
   });
+}
+
+export function put(endpoint, data, options = {}) {
+  return apiRequest(endpoint, {
+    ...options,
+    method: 'PUT',
+    body: serializeBody(data),
+  });
+}
+
+export function patch(endpoint, data, options = {}) {
+  return apiRequest(endpoint, {
+    ...options,
+    method: 'PATCH',
+    body: serializeBody(data),
+  });
+}
+
+export function del(endpoint, options = {}) {
+  return apiRequest(endpoint, { ...options, method: 'DELETE' });
 }
 
 export function mockDelay(ms = 200) {
@@ -248,8 +301,13 @@ const apiClient = {
   setAuthToken,
   getRefreshToken,
   setRefreshToken,
+  clearAuthSession,
   apiRequest,
+  get,
   post,
+  put,
+  patch,
+  delete: del,
   mockDelay,
   ApiConnectionError,
 };
