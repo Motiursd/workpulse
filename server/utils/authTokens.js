@@ -1,9 +1,23 @@
-﻿import crypto from 'crypto';
+import crypto from 'crypto';
 
 const DEFAULT_SECRET = 'dev-only-insecure-secret-change-me';
 
+let warnedDevSecret = false;
+
 function getSecret() {
-  return process.env.JWT_SECRET || process.env.AUTH_SECRET || DEFAULT_SECRET;
+  const secret = (process.env.JWT_SECRET || process.env.AUTH_SECRET || '').trim();
+  if (secret) return secret;
+
+  const env = String(process.env.NODE_ENV || 'development').toLowerCase();
+  if (env === 'production') {
+    throw new Error('Missing JWT_SECRET or AUTH_SECRET in production environment');
+  }
+
+  if (env !== 'test' && !warnedDevSecret) {
+    warnedDevSecret = true;
+    console.warn('[authTokens] Using development fallback secret; set JWT_SECRET in production.');
+  }
+  return DEFAULT_SECRET;
 }
 
 export function hashPassword(password) {
