@@ -6,6 +6,7 @@ import { ToastProvider } from "./context/ToastContext";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { AppProvider } from "./context/AppContext";
 
+import ErrorBoundary from "./components/ErrorBoundary";
 import ProtectedRoute from "./components/ProtectedRoute";
 import Navbar from "./components/Navbar";
 import Sidebar from "./components/Sidebar";
@@ -63,76 +64,81 @@ function App() {
         <AuthProvider>
           <AppProvider>
             <BrowserRouter>
-              <Routes>
-                <Route
-                  path="/login"
-                  element={
-                    <PublicOnlyRoute>
-                      <Login />
-                    </PublicOnlyRoute>
-                  }
-                />
-                <Route
-                  path="/register"
-                  element={
-                    <PublicOnlyRoute>
-                      <Register />
-                    </PublicOnlyRoute>
-                  }
-                />
+              <ErrorBoundary>
+                <Routes>
+                  <Route
+                    path="/login"
+                    element={
+                      <PublicOnlyRoute>
+                        <Login />
+                      </PublicOnlyRoute>
+                    }
+                  />
+                  <Route
+                    path="/register"
+                    element={
+                      <PublicOnlyRoute>
+                        <Register />
+                      </PublicOnlyRoute>
+                    }
+                  />
 
-                <Route
-                  path="/"
-                  element={
-                    <ProtectedWorkspace>
-                      <DashboardLayout />
-                    </ProtectedWorkspace>
-                  }
-                />
-                <Route path="/dashboard" element={<Navigate to="/" replace />} />
-                <Route
-                  path="/projects"
-                  element={
-                    <ProtectedWorkspace>
-                      <Projects />
-                    </ProtectedWorkspace>
-                  }
-                />
-                <Route
-                  path="/tasks"
-                  element={
-                    <ProtectedWorkspace>
-                      <Tasks />
-                    </ProtectedWorkspace>
-                  }
-                />
-                <Route
-                  path="/team"
-                  element={
-                    <ProtectedWorkspace>
-                      <Team />
-                    </ProtectedWorkspace>
-                  }
-                />
-                <Route
-                  path="/calendar"
-                  element={
-                    <ProtectedWorkspace>
-                      <Calendar />
-                    </ProtectedWorkspace>
-                  }
-                />
-                <Route
-                  path="/settings"
-                  element={
-                    <ProtectedWorkspace>
-                      <Settings />
-                    </ProtectedWorkspace>
-                  }
-                />
+                  <Route
+                    path="/"
+                    element={
+                      <ProtectedWorkspace>
+                        <DashboardLayout />
+                      </ProtectedWorkspace>
+                    }
+                  />
+                  <Route
+                    path="/dashboard"
+                    element={<Navigate to="/" replace />}
+                  />
+                  <Route
+                    path="/projects"
+                    element={
+                      <ProtectedWorkspace>
+                        <Projects />
+                      </ProtectedWorkspace>
+                    }
+                  />
+                  <Route
+                    path="/tasks"
+                    element={
+                      <ProtectedWorkspace>
+                        <Tasks />
+                      </ProtectedWorkspace>
+                    }
+                  />
+                  <Route
+                    path="/team"
+                    element={
+                      <ProtectedWorkspace>
+                        <Team />
+                      </ProtectedWorkspace>
+                    }
+                  />
+                  <Route
+                    path="/calendar"
+                    element={
+                      <ProtectedWorkspace>
+                        <Calendar />
+                      </ProtectedWorkspace>
+                    }
+                  />
+                  <Route
+                    path="/settings"
+                    element={
+                      <ProtectedWorkspace>
+                        <Settings />
+                      </ProtectedWorkspace>
+                    }
+                  />
 
-                <Route path="*" element={<Navigate to="/" replace />} />
-              </Routes>
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Routes>
+              </ErrorBoundary>
             </BrowserRouter>
           </AppProvider>
         </AuthProvider>
