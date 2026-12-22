@@ -1,6 +1,21 @@
-const BASE_URL = (
-  import.meta.env?.VITE_API_BASE_URL || 'http://localhost:5000/api'
-).replace(/\/+$/, '');
+const RAW_API_BASE = String(
+  import.meta.env?.VITE_API_BASE_URL ||
+    import.meta.env?.VITE_API_URL ||
+    'http://localhost:5000/api'
+).trim();
+
+function normalizeApiBase(raw) {
+  const cleaned = raw
+    .split('](')[0]
+    .replace(/[\[\]()\s]+/g, '')
+    .replace(/\/+$/, '');
+
+  if (!cleaned) return 'http://localhost:5000/api';
+  if (/\/api$/i.test(cleaned)) return cleaned;
+  return `${cleaned}/api`;
+}
+
+const BASE_URL = normalizeApiBase(RAW_API_BASE);
 
 const TOKEN_KEY = 'workpulse_auth_token';
 const LEGACY_TOKEN_KEY = 'workpulse_token';
@@ -119,16 +134,30 @@ async function refreshAccessTokenOnce() {
   return activeRefreshPromise;
 }
 
+function resolveRequestUrl(endpoint) {
+  if (/^https?:\/\//i.test(endpoint)) {
+    return endpoint;
+  }
+
+  const withSlash = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  if (withSlash === '/api') {
+    return BASE_URL;
+  }
+  if (withSlash.startsWith('/api/')) {
+    return `${BASE_URL.replace(/\/api$/i, '')}${withSlash}`;
+  }
+  return `${BASE_URL}${withSlash}`;
+}
+
 export async function apiRequest(endpoint, options = {}) {
-  const normalizedEndpoint = endpoint.startsWith('/')
-    ? endpoint
-    : `/${endpoint}`;
-  const url = `${BASE_URL}${normalizedEndpoint}`;
+  const url = resolveRequestUrl(endpoint);
+  const parsedUrl = new URL(url);
+  const normalizedEndpoint = parsedUrl.pathname.replace(/^\/api(?=\/|$)/i, '') || '/';
   const isRetried = Boolean(options._retried);
 
   const token = getAuthToken();
   const headers = new Headers(options.headers);
-  if (!headers.has('Content-Type')) {
+  if (!headers.has('Content-Type') && !(options.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
   }
   if (token && !headers.has('Authorization')) {
@@ -157,7 +186,7 @@ export async function apiRequest(endpoint, options = {}) {
   ) {
     const nextToken = await refreshAccessTokenOnce();
     if (nextToken) {
-      return apiRequest(normalizedEndpoint, {
+      return apiRequest(url, {
         ...fetchOptions,
         _retried: true,
       });
@@ -171,8 +200,8 @@ export async function apiRequest(endpoint, options = {}) {
   let payload = null;
   if (response.status !== 204) {
     payload = contentType.includes('application/json')
-      ? await response.json()
-      : await response.text();
+      ? await response.json().catch(() => null)
+      : await response.text().catch(() => '');
   }
 
   if (!response.ok) {
@@ -180,10 +209,15 @@ export async function apiRequest(endpoint, options = {}) {
       (typeof payload === 'object' && (payload?.message || payload?.error)) ||
       `Request failed with status ${response.status}`;
     const seconds = Number(response.headers.get('Retry-After'));
-    if (response.status === 429 && Number.isInteger(seconds) && seconds > 0) {
-      throw new Error(`${message} Try again in ${seconds} seconds.`);
-    }
-    throw new Error(message);
+    const finalMessage =
+      response.status === 429 && Number.isInteger(seconds) && seconds > 0
+        ? `${message} Try again in ${seconds} seconds.`
+        : message;
+
+    const err = new Error(finalMessage);
+    err.status = response.status;
+    err.data = payload;
+    throw err;
   }
 
   if (
