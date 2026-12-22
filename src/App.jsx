@@ -80,6 +80,14 @@ function App() {
                     </PublicOnlyRoute>
                   }
                 />
+              <Route
+  path="/audit-logs"
+  element={
+    <ProtectedWorkspace>
+      <AuditLogs />
+    </ProtectedWorkspace>
+  }
+/>
 
                 <Route
                   path="/"
