@@ -10,7 +10,7 @@ function normalize(value) {
 
 function positiveInteger(value, fallback) {
   if (value === undefined) return fallback;
-  if (!/^[1-9]\d*$/.test(value)) return null;
+  if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value)) return null;
   const number = Number(value);
   return Number.isSafeInteger(number) ? number : null;
 }
@@ -22,12 +22,13 @@ function compare(a, b, key) {
 }
 
 export function sendList(req, res, records, config) {
-  const query = req.query;
+  const query = req.query && typeof req.query === 'object' ? req.query : {};
+
   for (const [key, value] of Object.entries(query)) {
     if (!controls.includes(key) && !config.filters.includes(key)) {
       return fail(res, 400, 'Unsupported query field: ' + key);
     }
-    if (typeof value !== 'string' || !value.trim() || value.length > 200) {
+    if (Array.isArray(value) || typeof value !== 'string' || !value.trim() || value.length > 200) {
       return fail(res, 400, 'Invalid query value: ' + key);
     }
   }
@@ -47,14 +48,14 @@ export function sendList(req, res, records, config) {
   }
 
   const term = normalize(query.search?.trim());
-  const filters = config.filters.filter(key => query[key] !== undefined);
-  const matches = records.filter(record => {
-    const exact = filters.every(key => {
+  const filters = config.filters.filter((key) => query[key] !== undefined);
+  const matches = records.filter((record) => {
+    const exact = filters.every((key) => {
       const value = query[key].trim();
       if (key === 'projectId') return record[key] === value;
       return normalize(record[key]) === normalize(value);
     });
-    return exact && (!term || config.search.some(key => normalize(record[key]).includes(term)));
+    return exact && (!term || config.search.some((key) => normalize(record[key]).includes(term)));
   });
 
   // Array.sort is stable, so ties retain their original insertion order.
@@ -74,6 +75,6 @@ export function sendList(req, res, records, config) {
     success: true,
     message: config.message,
     data: matches.slice(start, start + limit),
-    pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }
+    pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
   });
 }

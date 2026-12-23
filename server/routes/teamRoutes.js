@@ -20,15 +20,29 @@ import {
 const router = Router();
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-const ALLOWED_ROLES = ['admin', 'member', 'lead', 'viewer'];
-const ALLOWED_STATUSES = ['Active', 'Invited', 'Inactive', 'Online', 'Offline'];
+const ALLOWED_ROLES = ['admin', 'member', 'lead', 'viewer', 'dev', 'qa'];
+const ALLOWED_STATUSES = [
+  'Active',
+  'Invited',
+  'Inactive',
+  'Online',
+  'Offline',
+  'On Leave',
+];
 
 function isValidEmail(v) {
-  return typeof v === 'string' && v.trim().length <= 160 && EMAIL_PATTERN.test(v.trim().toLowerCase());
+  return (
+    typeof v === 'string' &&
+    v.trim().length <= 160 &&
+    EMAIL_PATTERN.test(v.trim().toLowerCase())
+  );
 }
 
 function isValidRole(v) {
-  return typeof v === 'string' && ALLOWED_ROLES.includes(v.trim().toLowerCase());
+  return (
+    typeof v === 'string' &&
+    ALLOWED_ROLES.includes(v.trim().toLowerCase())
+  );
 }
 
 function isValidStatus(v) {
@@ -37,6 +51,10 @@ function isValidStatus(v) {
 
 function isValidCapacity(v) {
   return Number.isInteger(v) && v >= 0 && v <= 100;
+}
+
+function isValidActiveTasks(v) {
+  return Number.isInteger(v) && v >= 0 && v <= 10000;
 }
 
 const createMemberCheck = validate(
@@ -48,6 +66,7 @@ const createMemberCheck = validate(
     title: text(120),
     status: isValidStatus,
     capacity: isValidCapacity,
+    activeTasks: isValidActiveTasks,
   },
   ['name', 'email']
 );
@@ -61,6 +80,7 @@ const patchMemberCheck = validate(
     title: text(120),
     status: isValidStatus,
     capacity: isValidCapacity,
+    activeTasks: isValidActiveTasks,
   },
   []
 );
@@ -81,6 +101,15 @@ function rejectUnknownFields(allowedKeys) {
     }
     return next();
   };
+}
+
+function requireNonEmptyPatchBody(req, _res, next) {
+  if (!req.body || typeof req.body !== 'object' || Object.keys(req.body).length === 0) {
+    const err = new Error('Patch request body must not be empty.');
+    err.status = 400;
+    return next(err);
+  }
+  return next();
 }
 
 function normalizeTeamPayload(req, _res, next) {
@@ -106,8 +135,11 @@ function validateMemberId(req, _res, next) {
 }
 
 function normalizeTeamQuery(req, res, next) {
-  const page = Math.max(1, Number.parseInt(req.query?.page ?? '1', 10) || 1);
-  const limit = Math.min(100, Math.max(1, Number.parseInt(req.query?.limit ?? '20', 10) || 20));
+  const rawPage = Array.isArray(req.query?.page) ? req.query.page[0] : req.query?.page;
+  const rawLimit = Array.isArray(req.query?.limit) ? req.query.limit[0] : req.query?.limit;
+
+  const page = Math.max(1, Number.parseInt(rawPage ?? '1', 10) || 1);
+  const limit = Math.min(100, Math.max(1, Number.parseInt(rawLimit ?? '20', 10) || 20));
   const search = String(req.query?.search ?? '').trim().toLowerCase();
   const role = String(req.query?.role ?? '').trim().toLowerCase();
   const status = String(req.query?.status ?? '').trim().toLowerCase();
@@ -116,19 +148,23 @@ function normalizeTeamQuery(req, res, next) {
 
   const originalJson = res.json.bind(res);
   res.json = (body) => {
-    if (res.statusCode >= 400) {
+    if (res.statusCode >= 400 || !body || typeof body !== 'object') {
+      return originalJson(body);
+    }
+
+    if (Object.prototype.hasOwnProperty.call(body, 'pagination')) {
       return originalJson(body);
     }
 
     const extract = () => {
       if (Array.isArray(body)) return { list: body, key: 'data', wrapper: null };
-      if (body && typeof body === 'object' && Array.isArray(body.data)) {
+      if (Array.isArray(body.data)) {
         return { list: body.data, key: 'data', wrapper: body };
       }
-      if (body && typeof body === 'object' && Array.isArray(body.team)) {
+      if (Array.isArray(body.team)) {
         return { list: body.team, key: 'team', wrapper: body };
       }
-      if (body && typeof body === 'object' && Array.isArray(body.members)) {
+      if (Array.isArray(body.members)) {
         return { list: body.members, key: 'members', wrapper: body };
       }
       return null;
@@ -181,6 +217,7 @@ const ALLOWED_BODY_KEYS = [
   'title',
   'status',
   'capacity',
+  'activeTasks',
 ];
 
 router.get('/', requireAuth, normalizeTeamQuery, listMembers);
@@ -199,6 +236,7 @@ router.patch(
   requireAuth,
   requireAdmin,
   validateMemberId,
+  requireNonEmptyPatchBody,
   rejectUnknownFields(ALLOWED_BODY_KEYS),
   normalizeTeamPayload,
   patchMemberCheck,
