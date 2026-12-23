@@ -4,7 +4,7 @@ const { Pool } = pg;
 
 const connectionString = process.env.DATABASE_URL;
 
-const pool = connectionString
+export const pool = connectionString
   ? new Pool({
       connectionString,
       ssl: connectionString.includes('localhost')

@@ -1,8 +1,8 @@
 import { forbidden } from '../errors.js';
 import { query } from '../db.js';
 
-const auditLogs = [];
-const MAX_AUDIT_LOGS = 500;
+const DEFAULT_AUDIT_LIMIT = 100;
+const MAX_AUDIT_LIMIT = 500;
 
 async function persistAuditLogToDb(entry) {
   try {
@@ -49,11 +49,6 @@ export function recordAuditLog({
     meta,
   };
 
-  auditLogs.push(entry);
-  if (auditLogs.length > MAX_AUDIT_LOGS) {
-    auditLogs.shift();
-  }
-
   if (process.env.NODE_ENV !== 'test') {
     console.log('[Audit]', JSON.stringify(entry));
   }
@@ -63,20 +58,19 @@ export function recordAuditLog({
   return entry;
 }
 
-export async function getAuditLogs(limit = 100) {
-  const safeLimit = Math.max(1, Math.min(Number(limit) || 100, MAX_AUDIT_LOGS));
-  try {
-    const res = await query(
-      `SELECT id, request_id, actor_id, actor_email, action, resource_type, resource_id, meta, created_at
-       FROM audit_logs
-       ORDER BY created_at DESC, id DESC
-       LIMIT $1`,
-      [safeLimit]
-    );
-    return res.rows.reverse();
-  } catch {
-    return auditLogs.slice(-safeLimit);
-  }
+export async function getAuditLogs(limit = DEFAULT_AUDIT_LIMIT) {
+  const safeLimit = Math.max(
+    1,
+    Math.min(Number(limit) || DEFAULT_AUDIT_LIMIT, MAX_AUDIT_LIMIT)
+  );
+  const res = await query(
+    `SELECT id, request_id, actor_id, actor_email, action, resource_type, resource_id, meta, created_at
+     FROM audit_logs
+     ORDER BY created_at DESC, id DESC
+     LIMIT $1`,
+    [safeLimit]
+  );
+  return res.rows.reverse();
 }
 
 export function verifySameOriginForCookieAuth(allowedOrigins = []) {

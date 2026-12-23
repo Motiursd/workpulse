@@ -17,10 +17,118 @@ const DEFAULT_ROLE_PERMISSIONS = [
   { role: 'member', key: 'comment:write', desc: 'Post comments and attachments on tasks' },
 ];
 
+let schemaEnsuredPromise = null;
+
+async function ensureLegacyColumnsForIndexes() {
+  const checks = [
+    {
+      table: 'employee_availability',
+      columnSql: 'ALTER TABLE employee_availability ADD COLUMN IF NOT EXISTS user_id VARCHAR(64)',
+    },
+  ];
+
+  for (const item of checks) {
+    const exists = await query(
+      `SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = $1`,
+      [item.table]
+    );
+    if (exists.rows?.length) {
+      await query(item.columnSql).catch(() => {});
+    }
+  }
+}
+
+function splitSqlStatements(sql) {
+  const statements = [];
+  let current = '';
+  let inSingleQuote = false;
+  let dollarTag = null;
+
+  for (let i = 0; i < sql.length; i += 1) {
+    const ch = sql[i];
+    const next = sql[i + 1];
+
+    if (dollarTag) {
+      current += ch;
+      if (sql.startsWith(dollarTag, i)) {
+        current += sql.slice(i + 1, i + dollarTag.length);
+        i += dollarTag.length - 1;
+        dollarTag = null;
+      }
+      continue;
+    }
+
+    if (inSingleQuote) {
+      current += ch;
+      if (ch === "'" && next === "'") {
+        current += next;
+        i += 1;
+      } else if (ch === "'") {
+        inSingleQuote = false;
+      }
+      continue;
+    }
+
+    if (ch === "'") {
+      inSingleQuote = true;
+      current += ch;
+      continue;
+    }
+
+    if (ch === '$') {
+      const match = sql.slice(i).match(/^\$[A-Za-z0-9_]*\$/);
+      if (match) {
+        dollarTag = match[0];
+        current += dollarTag;
+        i += dollarTag.length - 1;
+        continue;
+      }
+    }
+
+    if (ch === ';') {
+      const trimmed = current.trim();
+      if (trimmed) statements.push(trimmed);
+      current = '';
+      continue;
+    }
+
+    current += ch;
+  }
+
+  const tail = current.trim();
+  if (tail) statements.push(tail);
+  return statements;
+}
+
 export async function applySchemaSql() {
   const schemaPath = path.join(__dirname, 'schema.sql');
   const sql = fs.readFileSync(schemaPath, 'utf8');
-  await query(sql);
+
+  await ensureLegacyColumnsForIndexes();
+
+  try {
+    await query(sql);
+  } catch (err) {
+    if (err?.code !== '42703') {
+      throw err;
+    }
+
+    const statements = splitSqlStatements(sql);
+    for (const stmt of statements) {
+      const cleaned = stmt.replace(/^\s*(--[^\n]*\n|\s)+/g, '').trim();
+      if (!cleaned) continue;
+
+      try {
+        await query(cleaned);
+      } catch (stmtErr) {
+        if (stmtErr?.code === '42703' && /^CREATE\s+(UNIQUE\s+)?INDEX/i.test(cleaned)) {
+          console.warn('[applySchemaSql] Skipping index due to missing column:', stmtErr.message);
+          continue;
+        }
+        throw stmtErr;
+      }
+    }
+  }
 }
 
 export async function seedRolesAndPermissions() {
@@ -36,6 +144,14 @@ export async function seedRolesAndPermissions() {
 }
 
 export async function ensureDatabaseStructure() {
-  await applySchemaSql();
-  await seedRolesAndPermissions();
+  if (!schemaEnsuredPromise) {
+    schemaEnsuredPromise = (async () => {
+      await applySchemaSql();
+      await seedRolesAndPermissions();
+    })().catch((err) => {
+      schemaEnsuredPromise = null;
+      throw err;
+    });
+  }
+  return schemaEnsuredPromise;
 }

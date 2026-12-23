@@ -1,14 +1,14 @@
-import { apiRequest, mockDelay, setAuthToken } from './apiClient';
+import { apiRequest, setAuthToken } from './apiClient';
 
-const USE_MOCK = String(import.meta.env.VITE_USE_MOCK || 'false').toLowerCase() === 'true';
+const USE_MOCK =
+  String(import.meta.env.VITE_USE_MOCK || 'false').toLowerCase() === 'true';
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 const USER_KEY = 'workpulse_current_user';
 const TOKEN_KEY = 'workpulse_auth_token';
+const LEGACY_TOKEN_KEY = 'workpulse_token';
 const REFRESH_TOKEN_KEY = 'workpulse_refresh_token';
-const USERS_DIRECTORY_KEY = 'workpulse_users_directory_v1';
-const OTP_STORE_KEY = 'workpulse_email_otp_v1';
-const OTP_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const SESSION_KEY = 'workpulse_session';
 
 const ADMIN_EMAILS = ['motiur0883@gmail.com'];
 
@@ -33,37 +33,6 @@ function normalizeUserObject(rawUser, fallbackRole = 'member') {
   };
 }
 
-function readJson(key, fallback) {
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw);
-  } catch {
-    return fallback;
-  }
-}
-
-function writeJson(key, value) {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-function loadRegisteredUsers() {
-  const list = readJson(USERS_DIRECTORY_KEY, []);
-  return Array.isArray(list) ? list : [];
-}
-
-function saveRegisteredUsers(users) {
-  writeJson(USERS_DIRECTORY_KEY, users);
-}
-
-function generateSixDigitCode() {
-  return String(Math.floor(100000 + Math.random() * 900000));
-}
-
 function getActiveStorage() {
   try {
     if (localStorage.getItem(USER_KEY) || localStorage.getItem(TOKEN_KEY)) {
@@ -83,12 +52,13 @@ function persistSession(
   { accessToken = null, refreshToken = null, token = null } = {},
   rememberMe = true
 ) {
-  const resolvedAccessToken =
-    accessToken || token || `mock-token-${Date.now()}`;
+  const resolvedAccessToken = accessToken || token || null;
   const resolvedRefreshToken = refreshToken || '';
   const normalizedUser = normalizeUserObject(user);
 
-  setAuthToken(resolvedAccessToken);
+  if (resolvedAccessToken) {
+    setAuthToken(resolvedAccessToken);
+  }
 
   const targetStorage = rememberMe ? localStorage : sessionStorage;
   const otherStorage = rememberMe ? sessionStorage : localStorage;
@@ -96,10 +66,20 @@ function persistSession(
   try {
     otherStorage.removeItem(USER_KEY);
     otherStorage.removeItem(TOKEN_KEY);
+    otherStorage.removeItem(LEGACY_TOKEN_KEY);
     otherStorage.removeItem(REFRESH_TOKEN_KEY);
+    otherStorage.removeItem(SESSION_KEY);
 
-    targetStorage.setItem(USER_KEY, JSON.stringify(normalizedUser));
-    targetStorage.setItem(TOKEN_KEY, resolvedAccessToken);
+    if (normalizedUser) {
+      targetStorage.setItem(USER_KEY, JSON.stringify(normalizedUser));
+    }
+    if (resolvedAccessToken) {
+      targetStorage.setItem(TOKEN_KEY, resolvedAccessToken);
+      targetStorage.setItem(LEGACY_TOKEN_KEY, resolvedAccessToken);
+    } else {
+      targetStorage.removeItem(TOKEN_KEY);
+      targetStorage.removeItem(LEGACY_TOKEN_KEY);
+    }
     if (resolvedRefreshToken) {
       targetStorage.setItem(REFRESH_TOKEN_KEY, resolvedRefreshToken);
     } else {
@@ -127,68 +107,41 @@ function readSessionUser() {
   }
 }
 
-function formatNameFromEmail(email) {
-  const rawName = String(email || '').split('@')[0] || 'WorkPulse Member';
-  const cleaned = rawName
-    .replace(/[._-]+/g, ' ')
-    .replace(/\b\w/g, (ch) => ch.toUpperCase())
-    .trim();
-  return cleaned || 'WorkPulse Member';
+function clearAllAuthStorage() {
+  setAuthToken(null);
+  const keys = [
+    USER_KEY,
+    TOKEN_KEY,
+    LEGACY_TOKEN_KEY,
+    REFRESH_TOKEN_KEY,
+    SESSION_KEY,
+    'workpulse_user',
+  ];
+  try {
+    for (const key of keys) {
+      localStorage.removeItem(key);
+      sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage errors
+  }
 }
 
-function decodeGoogleJwtPayload(credential) {
-  if (!credential || typeof credential !== 'string') return null;
-  const parts = credential.split('.');
-  if (parts.length !== 3) return null;
-
-  try {
-    const base64Url = parts[1];
-    const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
-    const padded = base64.padEnd(
-      base64.length + ((4 - (base64.length % 4)) % 4),
-      '='
+function assertRealAuthEnabled(actionName) {
+  if (USE_MOCK) {
+    throw new Error(
+      `Mock authentication is disabled for ${actionName}. Set VITE_USE_MOCK=false to use the API.`
     );
-    const binaryStr = atob(padded);
-    const bytes = new Uint8Array(binaryStr.length);
-    for (let i = 0; i < binaryStr.length; i += 1) {
-      bytes[i] = binaryStr.charCodeAt(i);
-    }
-    const jsonStr = new TextDecoder().decode(bytes);
-    return JSON.parse(jsonStr);
-  } catch {
-    return null;
   }
 }
 
 export const authService = {
   async requestEmailVerificationCode({ email, purpose = 'register' }) {
+    assertRealAuthEnabled('email verification');
     const normalizedEmail = String(email || '').trim().toLowerCase();
 
     if (!normalizedEmail || !EMAIL_REGEX.test(normalizedEmail)) {
       throw new Error('Please enter a valid email address first.');
-    }
-
-    if (USE_MOCK) {
-      await mockDelay(300);
-      const code = generateSixDigitCode();
-      const expiresAt = Date.now() + OTP_TTL_MS;
-      const store = readJson(OTP_STORE_KEY, {});
-
-      store[normalizedEmail] = {
-        code,
-        purpose,
-        expiresAt,
-        verified: false,
-      };
-      writeJson(OTP_STORE_KEY, store);
-
-      return {
-        ok: true,
-        email: normalizedEmail,
-        expiresInSeconds: 300,
-        previewCode: code,
-        message: `6-digit verification code sent to ${normalizedEmail}.`,
-      };
     }
 
     return apiRequest('/auth/send-otp', {
@@ -198,6 +151,7 @@ export const authService = {
   },
 
   async verifyEmailCode({ email, code }) {
+    assertRealAuthEnabled('OTP verification');
     const normalizedEmail = String(email || '').trim().toLowerCase();
     const cleanCode = String(code || '').trim();
 
@@ -209,42 +163,6 @@ export const authService = {
       throw new Error('Please enter the 6-digit verification code.');
     }
 
-    if (USE_MOCK) {
-      await mockDelay(250);
-      const store = readJson(OTP_STORE_KEY, {});
-      const record = store[normalizedEmail];
-
-      if (!record || !record.code) {
-        throw new Error('No verification code found. Please request a new code.');
-      }
-
-      if (Date.now() > record.expiresAt) {
-        delete store[normalizedEmail];
-        writeJson(OTP_STORE_KEY, store);
-        throw new Error('Verification code expired. Please request a new code.');
-      }
-
-      if (record.code !== cleanCode) {
-        throw new Error(
-          'Invalid 6-digit verification code. Please check and try again.'
-        );
-      }
-
-      store[normalizedEmail] = {
-        ...record,
-        verified: true,
-        verifiedAt: Date.now(),
-      };
-      writeJson(OTP_STORE_KEY, store);
-
-      return {
-        ok: true,
-        email: normalizedEmail,
-        emailVerified: true,
-        message: 'Email ownership verified successfully.',
-      };
-    }
-
     return apiRequest('/auth/verify-otp', {
       method: 'POST',
       body: JSON.stringify({ email: normalizedEmail, code: cleanCode }),
@@ -252,6 +170,7 @@ export const authService = {
   },
 
   async requestSignInCode({ email, password }) {
+    assertRealAuthEnabled('sign-in OTP');
     const normalizedEmail = String(email || '').trim().toLowerCase();
     const rawPassword = String(password || '');
 
@@ -261,47 +180,6 @@ export const authService = {
 
     if (!rawPassword || rawPassword.length < 6) {
       throw new Error('Password must be at least 6 characters long.');
-    }
-
-    if (USE_MOCK) {
-      await mockDelay(250);
-      const users = loadRegisteredUsers();
-      const existing = users.find(
-        (u) => String(u.email || '').toLowerCase() === normalizedEmail
-      );
-
-      if (!existing) {
-        throw new Error(
-          'This email is not registered yet. Please create an account first or sign in with Google.'
-        );
-      }
-
-      if (existing.provider === 'google' && !existing.password) {
-        throw new Error(
-          'This account uses Google Sign-In. Please click "Sign in with Google".'
-        );
-      }
-
-      if (existing.password && existing.password !== rawPassword) {
-        throw new Error('Invalid email or password. Please try again.');
-      }
-
-      const code = generateSixDigitCode();
-      const store = readJson(OTP_STORE_KEY, {});
-      store[normalizedEmail] = {
-        code,
-        purpose: 'signin',
-        expiresAt: Date.now() + OTP_TTL_MS,
-        verified: false,
-      };
-      writeJson(OTP_STORE_KEY, store);
-
-      return {
-        ok: true,
-        email: normalizedEmail,
-        previewCode: code,
-        message: '6-digit verification code sent.',
-      };
     }
 
     return apiRequest('/auth/send-otp', {
@@ -315,59 +193,13 @@ export const authService = {
   },
 
   async verifySignInCode({ email, password, code, rememberMe = true }) {
+    assertRealAuthEnabled('sign-in verification');
     const normalizedEmail = String(email || '').trim().toLowerCase();
     const rawPassword = String(password || '');
     const cleanCode = String(code || '').trim();
 
     if (!/^\d{6}$/.test(cleanCode)) {
       throw new Error('Please enter the 6-digit verification code.');
-    }
-
-    if (USE_MOCK) {
-      await mockDelay(250);
-      await this.verifyEmailCode({ email: normalizedEmail, code: cleanCode });
-
-      const users = loadRegisteredUsers();
-      const idx = users.findIndex(
-        (u) => String(u.email || '').toLowerCase() === normalizedEmail
-      );
-      const existing = idx >= 0 ? users[idx] : null;
-
-      if (!existing) {
-        throw new Error(
-          'This email is not registered yet. Please create an account first.'
-        );
-      }
-
-      if (existing.password && existing.password !== rawPassword) {
-        throw new Error('Invalid email or password. Please try again.');
-      }
-
-      const role = resolveUserRole(normalizedEmail, existing.role || 'member');
-      const record = {
-        ...existing,
-        role,
-        emailVerified: true,
-      };
-
-      const next = [...users];
-      next[idx] = record;
-      saveRegisteredUsers(next);
-
-      const otpStore = readJson(OTP_STORE_KEY, {});
-      if (otpStore[normalizedEmail]) {
-        delete otpStore[normalizedEmail];
-        writeJson(OTP_STORE_KEY, otpStore);
-      }
-
-      return persistSession(
-        record,
-        {
-          accessToken: `mock-access-${Date.now()}`,
-          refreshToken: `mock-refresh-${Date.now()}`,
-        },
-        rememberMe
-      );
     }
 
     await this.verifyEmailCode({ email: normalizedEmail, code: cleanCode });
@@ -380,6 +212,7 @@ export const authService = {
   },
 
   async login({ email, password, rememberMe = true }) {
+    assertRealAuthEnabled('login');
     const normalizedEmail = String(email || '').trim().toLowerCase();
     const rawPassword = String(password || '');
 
@@ -389,66 +222,6 @@ export const authService = {
 
     if (!rawPassword || rawPassword.length < 6) {
       throw new Error('Password must be at least 6 characters long.');
-    }
-
-    if (USE_MOCK) {
-      await mockDelay();
-      const users = loadRegisteredUsers();
-      const existingIndex = users.findIndex(
-        (u) => String(u.email || '').toLowerCase() === normalizedEmail
-      );
-      const existingUser = existingIndex >= 0 ? users[existingIndex] : null;
-
-      if (!existingUser) {
-        throw new Error(
-          'This email is not registered yet. Please create an account first or sign in with Google.'
-        );
-      }
-
-      if (existingUser.provider === 'google' && !existingUser.password) {
-        throw new Error(
-          'This account uses Google Sign-In. Please click "Sign in with Google".'
-        );
-      }
-
-      if (existingUser.password !== rawPassword) {
-        throw new Error('Invalid email or password. Please try again.');
-      }
-
-      if (existingUser.emailVerified === false) {
-        throw new Error(
-          'This email address has not been verified yet. Please verify your email first.'
-        );
-      }
-
-      const resolvedRole = resolveUserRole(
-        normalizedEmail,
-        existingUser.role || 'member'
-      );
-      if (existingUser.role !== resolvedRole) {
-        const updatedUsers = [...users];
-        updatedUsers[existingIndex] = { ...existingUser, role: resolvedRole };
-        saveRegisteredUsers(updatedUsers);
-      }
-
-      const safeUser = {
-        id: existingUser.id,
-        name: existingUser.name || formatNameFromEmail(normalizedEmail),
-        email: existingUser.email,
-        role: resolvedRole,
-        avatar: existingUser.avatar || '',
-        provider: existingUser.provider || 'email',
-        emailVerified: true,
-      };
-
-      return persistSession(
-        safeUser,
-        {
-          accessToken: `mock-access-${Date.now()}`,
-          refreshToken: `mock-refresh-${Date.now()}`,
-        },
-        rememberMe
-      );
     }
 
     const data = await apiRequest('/auth/login', {
@@ -479,6 +252,7 @@ export const authService = {
     role = 'member',
     emailVerified = false,
   }) {
+    assertRealAuthEnabled('registration');
     const cleanName = String(name || '').trim();
     const normalizedEmail = String(email || '').trim().toLowerCase();
     const rawPassword = String(password || '');
@@ -494,72 +268,6 @@ export const authService = {
 
     if (rawPassword.length < 6) {
       throw new Error('Password must be at least 6 characters long.');
-    }
-
-    if (USE_MOCK) {
-      await mockDelay();
-      const users = loadRegisteredUsers();
-      const alreadyExists = users.some(
-        (u) => String(u.email || '').toLowerCase() === normalizedEmail
-      );
-
-      if (alreadyExists) {
-        throw new Error(
-          'An account with this email already exists. Please sign in.'
-        );
-      }
-
-      const otpStore = readJson(OTP_STORE_KEY, {});
-      const otpRecord = otpStore[normalizedEmail];
-      const isCodeVerified =
-        Boolean(emailVerified) ||
-        Boolean(
-          otpRecord?.verified &&
-            Date.now() <= (otpRecord?.expiresAt || 0) + 15 * 60 * 1000
-        );
-
-      if (!isCodeVerified) {
-        throw new Error(
-          'Please verify your email address with the 6-digit code before creating your account.'
-        );
-      }
-
-      const newRecord = {
-        id: `user-${Date.now()}`,
-        name: cleanName,
-        email: normalizedEmail,
-        password: rawPassword,
-        role: cleanRole,
-        avatar: '',
-        provider: 'email',
-        emailVerified: true,
-      };
-
-      saveRegisteredUsers([newRecord, ...users]);
-
-      if (otpStore[normalizedEmail]) {
-        delete otpStore[normalizedEmail];
-        writeJson(OTP_STORE_KEY, otpStore);
-      }
-
-      const safeUser = {
-        id: newRecord.id,
-        name: newRecord.name,
-        email: newRecord.email,
-        role: newRecord.role,
-        avatar: newRecord.avatar,
-        provider: newRecord.provider,
-        emailVerified: true,
-      };
-
-      return persistSession(
-        safeUser,
-        {
-          accessToken: `mock-access-${Date.now()}`,
-          refreshToken: `mock-refresh-${Date.now()}`,
-        },
-        true
-      );
     }
 
     const data = await apiRequest('/auth/register', {
@@ -590,78 +298,10 @@ export const authService = {
   },
 
   async loginWithGoogle({ credential, role = 'member' }) {
+    assertRealAuthEnabled('Google sign-in');
     const idToken = String(credential || '').trim();
     if (!idToken) {
       throw new Error('Google credential is missing. Please try again.');
-    }
-
-    if (USE_MOCK) {
-      await mockDelay();
-      const payload = decodeGoogleJwtPayload(idToken);
-      const email = String(payload?.email || '').trim().toLowerCase();
-
-      if (!email) {
-        throw new Error('Could not read email from Google account.');
-      }
-
-      const name =
-        String(payload?.name || '').trim() || formatNameFromEmail(email);
-      const avatar = String(payload?.picture || '').trim();
-      const isVerified = payload?.email_verified !== false;
-
-      const users = loadRegisteredUsers();
-      const existingIndex = users.findIndex(
-        (u) => String(u.email || '').toLowerCase() === email
-      );
-
-      let activeRecord;
-      if (existingIndex >= 0) {
-        const resolvedRole = resolveUserRole(
-          email,
-          users[existingIndex].role || role
-        );
-        activeRecord = {
-          ...users[existingIndex],
-          name: users[existingIndex].name || name,
-          role: resolvedRole,
-          avatar: avatar || users[existingIndex].avatar || '',
-          provider: 'google',
-          emailVerified: isVerified,
-        };
-        const updatedList = [...users];
-        updatedList[existingIndex] = activeRecord;
-        saveRegisteredUsers(updatedList);
-      } else {
-        activeRecord = {
-          id: `google-${payload?.sub || Date.now()}`,
-          name,
-          email,
-          role: resolveUserRole(email, role),
-          avatar,
-          provider: 'google',
-          emailVerified: isVerified,
-        };
-        saveRegisteredUsers([activeRecord, ...users]);
-      }
-
-      const safeUser = {
-        id: activeRecord.id,
-        name: activeRecord.name,
-        email: activeRecord.email,
-        role: activeRecord.role,
-        avatar: activeRecord.avatar,
-        provider: activeRecord.provider,
-        emailVerified: activeRecord.emailVerified,
-      };
-
-      return persistSession(
-        safeUser,
-        {
-          accessToken: `google-access-${Date.now()}`,
-          refreshToken: `google-refresh-${Date.now()}`,
-        },
-        true
-      );
     }
 
     const data = await apiRequest('/auth/google', {
@@ -689,13 +329,13 @@ export const authService = {
   },
 
   async refreshAccessToken() {
+    if (USE_MOCK) return null;
     const refreshToken = this.getRefreshToken();
-    if (!refreshToken || USE_MOCK) return null;
 
     try {
       const data = await apiRequest('/auth/refresh', {
         method: 'POST',
-        body: JSON.stringify({ refreshToken }),
+        body: JSON.stringify(refreshToken ? { refreshToken } : {}),
       });
 
       const nextAccessToken = data?.accessToken || data?.token || null;
@@ -703,6 +343,7 @@ export const authService = {
         setAuthToken(nextAccessToken);
         const storage = getActiveStorage();
         storage.setItem(TOKEN_KEY, nextAccessToken);
+        storage.setItem(LEGACY_TOKEN_KEY, nextAccessToken);
       }
       return nextAccessToken;
     } catch {
@@ -728,17 +369,7 @@ export const authService = {
       }
     }
 
-    setAuthToken(null);
-    try {
-      localStorage.removeItem(USER_KEY);
-      localStorage.removeItem(TOKEN_KEY);
-      localStorage.removeItem(REFRESH_TOKEN_KEY);
-      sessionStorage.removeItem(USER_KEY);
-      sessionStorage.removeItem(TOKEN_KEY);
-      sessionStorage.removeItem(REFRESH_TOKEN_KEY);
-    } catch {
-      // Ignore storage errors
-    }
+    clearAllAuthStorage();
   },
 
   getCurrentUser() {
@@ -748,7 +379,10 @@ export const authService = {
 
     try {
       const savedToken =
-        localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY);
+        localStorage.getItem(TOKEN_KEY) ||
+        sessionStorage.getItem(TOKEN_KEY) ||
+        localStorage.getItem(LEGACY_TOKEN_KEY) ||
+        sessionStorage.getItem(LEGACY_TOKEN_KEY);
       if (savedToken) {
         setAuthToken(savedToken);
       }
@@ -764,6 +398,8 @@ export const authService = {
       return (
         localStorage.getItem(TOKEN_KEY) ||
         sessionStorage.getItem(TOKEN_KEY) ||
+        localStorage.getItem(LEGACY_TOKEN_KEY) ||
+        sessionStorage.getItem(LEGACY_TOKEN_KEY) ||
         null
       );
     } catch {
@@ -783,3 +419,5 @@ export const authService = {
     }
   },
 };
+
+export default authService;

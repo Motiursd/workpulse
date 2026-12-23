@@ -55,6 +55,15 @@ const patchCheck = validate(
   []
 );
 
+function setRequestQuery(req, value) {
+  Object.defineProperty(req, 'query', {
+    value,
+    writable: true,
+    configurable: true,
+    enumerable: true,
+  });
+}
+
 function normalizeProjectQuery(req, res, next) {
   const page = Math.max(1, Number.parseInt(req.query?.page ?? '1', 10) || 1);
   const limit = Math.min(100, Math.max(1, Number.parseInt(req.query?.limit ?? '20', 10) || 20));
@@ -63,11 +72,11 @@ function normalizeProjectQuery(req, res, next) {
   const category = String(req.query?.category ?? '').trim().toLowerCase();
   const lead = String(req.query?.lead ?? '').trim().toLowerCase();
 
-  req.query = {
+  setRequestQuery(req, {
     ...req.query,
     page: String(page),
     limit: String(limit),
-  };
+  });
 
   req.listOptions = { page, limit, search, status, category, lead };
 
@@ -133,11 +142,17 @@ function normalizeProjectQuery(req, res, next) {
   return next();
 }
 
-function attachActorMetadata(req, _res, next) {
-  if (req.user && req.body && typeof req.body === 'object') {
-    if (!req.body.userId) req.body.userId = req.user.id;
-    if (!req.body.userEmail) req.body.userEmail = req.user.email;
-    if (!req.body.createdBy) req.body.createdBy = req.user.id;
+function attachActorMetadata(req, res, next) {
+  if (req.user) {
+    const actor = {
+      userId: req.user.id,
+      userEmail: req.user.email,
+      createdBy: req.user.id,
+    };
+    req.actor = actor;
+    if (res && res.locals) {
+      res.locals.actor = actor;
+    }
   }
   return next();
 }
@@ -156,8 +171,7 @@ router.get('/', requireAuth, normalizeProjectQuery, listProjects);
 router.get('/:id', requireAuth, validateProjectId, getProject);
 router.post('/', requireAuth, requireAdmin, attachActorMetadata, createCheck, saveProject);
 router.patch('/:id', requireAuth, requireAdmin, validateProjectId, patchCheck, saveProject);
+router.put('/:id', requireAuth, requireAdmin, validateProjectId, patchCheck, saveProject);
 router.delete('/:id', requireAuth, requireAdmin, validateProjectId, deleteProject);
-router.patch('/:id', requireAuth, updateProject);
-router.put('/:id', requireAuth, updateProject);
 
 export default router;
