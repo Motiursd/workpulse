@@ -34,7 +34,7 @@
     "devDependencies":  {
                             "@babel/core":  "^7.29.21",
                             "@babel/preset-env":  "^8.1.5",
-                            "@babel/preset-react":  "^7.29.17",
+                            "@babel/preset-react":  "^8.1.5",
                             "@testing-library/dom":  "^10.4.2",
                             "@testing-library/jest-dom":  "^8.0.0",
                             "@testing-library/react":  "^16.3.3",
