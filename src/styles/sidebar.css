@@ -1,4 +1,4 @@
-.sidebar {
+﻿.sidebar {
   width: 240px;
   flex: 0 0 240px;
   min-height: calc(100vh - 70px);
@@ -67,7 +67,7 @@
     flex-direction: row;
     align-items: center;
     gap: 8px;
-    overflow-x: auto;
+    overflow-x: hidden;
     padding-bottom: 4px;
     -webkit-overflow-scrolling: touch;
   }
@@ -82,5 +82,17 @@
 @media (max-width: 640px) {
   .sidebar {
     padding: 10px 14px;
+  }
+}
+@media (max-width: 900px) {
+  .sidebar nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    overflow-x: hidden;
+  }
+  .sidebar-link {
+    min-height: 40px;
+    white-space: normal;
   }
 }
