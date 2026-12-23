@@ -3,6 +3,20 @@ import { ok, fail } from '../management.js';
 import { sendList } from '../listQuery.js';
 import { pool } from '../db.js';
 
+function normalizeNullableDate(value) {
+  if (value === undefined || value === null) return null;
+  const trimmed = String(value).trim();
+  if (!trimmed) return null;
+  const parsed = new Date(trimmed);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
+function normalizeProgress(value, fallback = 0) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(0, Math.min(100, Math.round(num)));
+}
+
 function mapProjectRow(row) {
   if (!row) return null;
   const payload =
@@ -14,31 +28,81 @@ function mapProjectRow(row) {
     name: row.name ?? payload.name ?? '',
     category: row.category ?? payload.category ?? 'General',
     lead: row.lead ?? payload.lead ?? 'Unassigned',
-    progress: Number(row.progress ?? payload.progress ?? 0),
+    progress: normalizeProgress(row.progress ?? payload.progress ?? 0, 0),
     status: row.status ?? payload.status ?? 'In Progress',
-    deadline: row.deadline ?? payload.deadline ?? '',
+    deadline: normalizeNullableDate(row.deadline ?? payload.deadline ?? null) ?? '',
     description: row.description ?? payload.description ?? '',
     createdAt: row.created_at ?? payload.createdAt ?? null,
     updatedAt: row.updated_at ?? payload.updatedAt ?? null,
   };
 }
 
-function getWorkspaceId(req) {
-  return (
+async function resolveWorkspaceId(req, client, fallbackWorkspaceId = null) {
+  const explicit =
+    req.body?.workspaceId ||
+    req.body?.workspace_id ||
+    req.query?.workspaceId ||
+    req.query?.workspace_id ||
+    req.headers?.['x-workspace-id'] ||
     req.user?.workspaceId ||
     req.user?.workspace_id ||
-    req.headers['x-workspace-id'] ||
-    null
+    fallbackWorkspaceId;
+
+  if (explicit && String(explicit).trim()) {
+    const candidate = String(explicit).trim();
+    const exists = await client.query(
+      `SELECT id FROM workspaces WHERE id = $1 LIMIT 1`,
+      [candidate]
+    );
+    if (exists.rowCount > 0) {
+      return candidate;
+    }
+  }
+
+  const existingWs = await client.query(
+    `SELECT id FROM workspaces ORDER BY created_at ASC NULLS LAST, id ASC LIMIT 1`
   );
+  if (existingWs.rows[0]?.id) {
+    return existingWs.rows[0].id;
+  }
+
+  const ownerId =
+    req.user?.id ||
+    req.actor?.userId ||
+    (
+      await client.query(
+        `SELECT id FROM users ORDER BY created_at ASC NULLS LAST, id ASC LIMIT 1`
+      )
+    ).rows[0]?.id ||
+    null;
+
+  if (ownerId) {
+    await client.query(
+      `INSERT INTO workspaces (id, name, slug, owner_id)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (id) DO NOTHING`,
+      ['ws-default', 'Default Workspace', 'default-workspace', ownerId]
+    );
+    return 'ws-default';
+  }
+
+  return null;
 }
 
 export async function listProjects(req, res) {
   try {
-    const workspaceId = getWorkspaceId(req);
-    const result = workspaceId
+    const requestedWorkspace =
+      req.query?.workspaceId ||
+      req.query?.workspace_id ||
+      req.headers?.['x-workspace-id'] ||
+      req.user?.workspaceId ||
+      req.user?.workspace_id ||
+      null;
+
+    const result = requestedWorkspace
       ? await pool.query(
           `SELECT * FROM projects WHERE workspace_id = $1 ORDER BY updated_at DESC NULLS LAST, id DESC`,
-          [workspaceId]
+          [String(requestedWorkspace).trim()]
         )
       : await pool.query(
           `SELECT * FROM projects ORDER BY updated_at DESC NULLS LAST, id DESC`
@@ -83,8 +147,6 @@ export async function saveProject(req, res) {
   const client = await pool.connect();
   try {
     const id = req.params.id;
-    const workspaceId = getWorkspaceId(req);
-
     await client.query('BEGIN');
 
     let current = null;
@@ -103,17 +165,24 @@ export async function saveProject(req, res) {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const projectId = id || randomUUID();
     const nowIso = new Date().toISOString();
+    const resolvedWorkspaceId = await resolveWorkspaceId(
+      req,
+      client,
+      current?.workspaceId || null
+    );
 
     const project = {
       id: projectId,
-      workspaceId: body.workspaceId ?? current?.workspaceId ?? workspaceId,
-      name: body.name ?? current?.name ?? '',
-      category: body.category ?? current?.category ?? 'General',
-      lead: body.lead ?? current?.lead ?? 'Unassigned',
-      progress: Number(body.progress ?? current?.progress ?? 0),
-      status: body.status ?? current?.status ?? 'In Progress',
-      deadline: body.deadline ?? current?.deadline ?? '',
-      description: body.description ?? current?.description ?? '',
+      workspaceId: resolvedWorkspaceId,
+      name: String(body.name ?? current?.name ?? '').trim(),
+      category: String(body.category ?? current?.category ?? 'General').trim() || 'General',
+      lead: String(body.lead ?? current?.lead ?? 'Unassigned').trim() || 'Unassigned',
+      progress: normalizeProgress(body.progress ?? current?.progress ?? 0, 0),
+      status: String(body.status ?? current?.status ?? 'In Progress').trim() || 'In Progress',
+      deadline: normalizeNullableDate(
+        body.deadline !== undefined ? body.deadline : current?.deadline ?? null
+      ),
+      description: String(body.description ?? current?.description ?? ''),
       createdAt: current?.createdAt ?? nowIso,
       updatedAt: nowIso,
     };
@@ -196,6 +265,8 @@ export async function deleteProject(req, res) {
     const { id } = req.params;
     await client.query('BEGIN');
 
+    await client.query(`DELETE FROM tasks WHERE project_id = $1`, [id]);
+
     const delRes = await client.query(
       `DELETE FROM projects WHERE id = $1 RETURNING id`,
       [id]
@@ -206,9 +277,7 @@ export async function deleteProject(req, res) {
       return fail(res, 404, 'Project not found');
     }
 
-    await client.query(`DELETE FROM tasks WHERE project_id = $1`, [id]);
     await client.query('COMMIT');
-
     return ok(res, 'Project deleted', { id });
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});

@@ -59,6 +59,15 @@ const patchCheck = validate(
   []
 );
 
+function setRequestQuery(req, value) {
+  Object.defineProperty(req, 'query', {
+    value,
+    writable: true,
+    configurable: true,
+    enumerable: true,
+  });
+}
+
 function normalizeTaskQuery(req, res, next) {
   const page = Math.max(1, Number.parseInt(req.query?.page ?? '1', 10) || 1);
   const limit = Math.min(100, Math.max(1, Number.parseInt(req.query?.limit ?? '20', 10) || 20));
@@ -68,11 +77,11 @@ function normalizeTaskQuery(req, res, next) {
   const assignee = String(req.query?.assignee ?? '').trim().toLowerCase();
   const projectId = String(req.query?.projectId ?? '').trim();
 
-  req.query = {
+  setRequestQuery(req, {
     ...req.query,
     page: String(page),
     limit: String(limit),
-  };
+  });
 
   req.listOptions = { page, limit, search, status, priority, assignee, projectId };
 
@@ -178,13 +187,28 @@ function validateDateRange(req, _res, next) {
   return next();
 }
 
+async function updateTaskStatus(req, res, next) {
+  try {
+    const nextStatus = String(req.body?.status || '').trim();
+    if (!ALLOWED_STATUSES.includes(nextStatus)) {
+      const err = new Error('Invalid task status.');
+      err.status = 400;
+      return next(err);
+    }
+    req.body = { ...(req.body || {}), status: nextStatus };
+    return await saveTask(req, res, next);
+  } catch (err) {
+    return next(err);
+  }
+}
+
 router.get('/', requireAuth, normalizeTaskQuery, listTasks);
 router.get('/timeline', requireAuth, normalizeTaskQuery, listTasks);
 router.get('/:id', requireAuth, validateTaskId, getTask);
 router.post('/', requireAuth, requireAdmin, attachTaskActorMetadata, validateDateRange, createCheck, saveTask);
 router.patch('/:id', requireAuth, requireAdmin, validateTaskId, validateDateRange, patchCheck, saveTask);
 router.patch('/:id/dates', requireAuth, requireAdmin, validateTaskId, validateDateRange, patchCheck, saveTask);
+router.patch('/:id/status', requireAuth, validateTaskId, updateTaskStatus);
 router.delete('/:id', requireAuth, requireAdmin, validateTaskId, deleteTask);
-router.patch('/:id/status', requireAuth, updateTaskStatus);
 
 export default router;

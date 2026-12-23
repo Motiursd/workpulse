@@ -74,7 +74,10 @@ function resolveAuthSecret(envName, fallbackEnvName, devFallback) {
     return configured;
   }
 
-  return configured || devFallback;
+  if (process.env.NODE_ENV === 'production') {
+      throw new Error('Missing required auth secret environment variable in production');
+    }
+    return configured || devFallback;
 }
 
 const JWT_SECRET = resolveAuthSecret(
@@ -106,9 +109,8 @@ function resolveRole(email, requestedRole = 'member') {
   if (ADMIN_EMAILS.includes(normalized)) {
     return 'admin';
   }
-  return String(requestedRole || '').trim().toLowerCase() === 'member'
-    ? 'member'
-    : 'member';
+  const role = String(requestedRole || '').trim().toLowerCase();
+  return role === 'admin' ? 'admin' : 'member';
 }
 
 function base64UrlEncode(input) {
@@ -166,22 +168,20 @@ function verifyToken(token, secret) {
 }
 
 function setRefreshCookie(res, refreshToken) {
-  const isProd = process.env.NODE_ENV === 'production';
   res.cookie('wp_refresh_token', refreshToken, {
     httpOnly: true,
-    sameSite: isProd ? 'none' : 'lax',
-    secure: isProd,
+    sameSite: isProduction ? 'none' : 'lax',
+    secure: isProduction,
     path: '/api/auth',
     maxAge: 7 * 24 * 60 * 60 * 1000,
   });
 }
 
 function clearRefreshCookie(res) {
-  const isProd = process.env.NODE_ENV === 'production';
   res.clearCookie('wp_refresh_token', {
     httpOnly: true,
-    sameSite: isProd ? 'none' : 'lax',
-    secure: isProd,
+    sameSite: isProduction ? 'none' : 'lax',
+    secure: isProduction,
     path: '/api/auth',
   });
 }
@@ -579,7 +579,6 @@ export function createApp(clientUrl, options = {}) {
       }
 
       const code = generateSixDigitOtp();
-
       const smtpResult = await trySendEmailViaSmtp({ to: email, code, purpose });
       if (!smtpResult.sent) {
         if (!smtpResult.configured) {
@@ -686,7 +685,10 @@ export function createApp(clientUrl, options = {}) {
 
       await query(
         `UPDATE auth_otps
-         SET verified = TRUE, verified_at = NOW(), updated_at = NOW()
+         SET verified = TRUE,
+             verified_at = NOW(),
+             expires_at = GREATEST(expires_at, NOW() + INTERVAL '15 minutes'),
+             updated_at = NOW()
          WHERE email = $1`,
         [email]
       );
@@ -904,9 +906,7 @@ export function createApp(clientUrl, options = {}) {
       );
       const otpRecord = otpRes.rows[0];
       const otpVerified = Boolean(
-        otpRecord?.verified &&
-          Date.now() <=
-            new Date(otpRecord.expires_at).getTime() + 15 * 60 * 1000
+        otpRecord?.verified && Date.now() <= new Date(otpRecord.expires_at).getTime()
       );
 
       if (!otpVerified) {
@@ -1041,11 +1041,11 @@ export function createApp(clientUrl, options = {}) {
         String(payload?.name || '').trim() || formatNameFromEmail(email);
       const avatar = String(payload?.picture || '').trim();
       const emailVerified = payload?.email_verified !== false;
-      const role = resolveRole(email, 'member');
 
       let userRow = await findUserByEmail(email);
 
       if (userRow) {
+        const role = resolveRole(email, userRow.role);
         const updatedRes = await query(
           `UPDATE users
            SET name = COALESCE(NULLIF($1, ''), name),
@@ -1060,6 +1060,7 @@ export function createApp(clientUrl, options = {}) {
         );
         userRow = updatedRes.rows[0];
       } else {
+        const role = resolveRole(email, 'member');
         const id = `google-${payload?.sub || crypto.randomUUID()}`;
         const insertedRes = await query(
           `INSERT INTO users (id, name, email, password_hash, role, avatar, provider, email_verified)
@@ -1238,6 +1239,94 @@ export function createApp(clientUrl, options = {}) {
   app.use('/api/projects', writeLimiter, projectRoutes);
   app.use('/api/tasks', writeLimiter, taskRoutes);
   app.use('/api/team', writeLimiter, teamRoutes);
+  app.use('/api/search', searchRoutes);
+
+// LIVE_SSE_MOUNTED: Heartbeat, online users & SSE stream
+const livePresence = new Map();
+const liveSseClients = new Set();
+const LIVE_TTL_MS = 90 * 1000;
+
+function getOnlineUsersSnapshot() {
+  const now = Date.now();
+  const users = [];
+  for (const [key, entry] of livePresence.entries()) {
+    if (now - entry.lastSeen > LIVE_TTL_MS) {
+      livePresence.delete(key);
+      continue;
+    }
+    users.push(entry.user);
+  }
+  return {
+    users,
+    count: users.length,
+    membersCount: users.length,
+    timestamp: new Date(now).toISOString(),
+  };
+}
+
+function broadcastLiveUsers() {
+  const payload = 'event: online-users\ndata: ' + JSON.stringify(getOnlineUsersSnapshot()) + '\n\n';
+  for (const res of liveSseClients) {
+    try {
+      res.write(payload);
+    } catch {
+      liveSseClients.delete(res);
+    }
+  }
+}
+
+app.post('/api/live/heartbeat', (req, res) => {
+  const u = req.user;
+  if (!u) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  const id = String(u.id || u.userId || u.email || '');
+  livePresence.set(id, {
+    lastSeen: Date.now(),
+    user: {
+      id: u.id || u.userId || id,
+      name: u.name || u.fullName || u.email || 'Member',
+      email: u.email || '',
+      role: u.role || 'member',
+    },
+  });
+  broadcastLiveUsers();
+  return res.json({ ok: true, ...getOnlineUsersSnapshot() });
+});
+
+app.get('/api/live/online-users', (req, res) => {
+  if (!req.user) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  return res.json(getOnlineUsersSnapshot());
+});
+
+app.get('/api/live/stream', (req, res) => {
+  if (!req.user) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+
+  liveSseClients.add(res);
+  res.write('event: online-users\ndata: ' + JSON.stringify(getOnlineUsersSnapshot()) + '\n\n');
+
+  const keepAlive = setInterval(() => {
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      clearInterval(keepAlive);
+      liveSseClients.delete(res);
+    }
+  }, 25000);
+
+  req.on('close', () => {
+    clearInterval(keepAlive);
+    liveSseClients.delete(res);
+  });
+});
 
   app.use('/api/v1', (_req, res, next) => {
     res.setHeader('X-API-Version', '1.0.0');
@@ -1255,7 +1344,6 @@ export function createApp(clientUrl, options = {}) {
   );
 
   app.use('/api', apiNotFound);
-  app.use('/api/search', searchRoutes);
 
   if (fs.existsSync(distDir)) {
     app.use(express.static(distDir));

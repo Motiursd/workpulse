@@ -1,11 +1,25 @@
-const API_BASE_URL = (
-  import.meta.env?.VITE_API_BASE_URL || 'http://localhost:5000/api'
-).replace(/\/+$/, '');
+const RAW_API_BASE = String(
+  import.meta.env?.VITE_API_BASE_URL ||
+    import.meta.env?.VITE_API_URL ||
+    'http://localhost:5000/api'
+).trim();
+
+function normalizeApiBase(raw) {
+  const cleaned = raw
+    .split('](')[0]
+    .replace(/[\[\]()\s]+/g, '')
+    .replace(/\/+$/, '');
+
+  if (!cleaned) return 'http://localhost:5000/api';
+  if (/\/api$/i.test(cleaned)) return cleaned;
+  return `${cleaned}/api`;
+}
+
+const BASE_URL = normalizeApiBase(RAW_API_BASE);
 
 const TOKEN_KEY = 'workpulse_token';
 const LEGACY_TOKEN_KEY = 'workpulse_auth_token';
 const REFRESH_TOKEN_KEY = 'workpulse_refresh_token';
-const SESSION_KEY = 'workpulse_session';
 
 const AUTH_NO_REFRESH_PATHS = new Set([
   '/auth/login',
@@ -14,18 +28,21 @@ const AUTH_NO_REFRESH_PATHS = new Set([
   '/auth/refresh',
   '/auth/send-otp',
   '/auth/verify-otp',
+  '/auth/forgot-password',
+  '/auth/reset-password',
 ]);
 
-export class ApiError extends Error {
-  constructor(message, status = 500, data = null) {
+export class ApiConnectionError extends Error {
+  constructor(message, options) {
     super(message);
-    this.name = 'ApiError';
-    this.status = status;
-    this.data = data;
+    this.name = 'ApiConnectionError';
+    if (options?.cause) {
+      this.cause = options.cause;
+    }
   }
 }
 
-function readStorage(key) {
+function readFromAnyStorage(key) {
   try {
     return localStorage.getItem(key) || sessionStorage.getItem(key) || null;
   } catch {
@@ -33,52 +50,47 @@ function readStorage(key) {
   }
 }
 
-function writeStorage(key, value) {
+export function getAuthToken() {
+  return readFromAnyStorage(TOKEN_KEY) || readFromAnyStorage(LEGACY_TOKEN_KEY);
+}
+
+export function setAuthToken(token) {
   try {
-    if (value) {
-      localStorage.setItem(key, value);
+    if (token) {
+      localStorage.setItem(TOKEN_KEY, token);
+      localStorage.setItem(LEGACY_TOKEN_KEY, token);
+      if (
+        sessionStorage.getItem(TOKEN_KEY) ||
+        sessionStorage.getItem(LEGACY_TOKEN_KEY)
+      ) {
+        sessionStorage.setItem(TOKEN_KEY, token);
+        sessionStorage.setItem(LEGACY_TOKEN_KEY, token);
+      }
     } else {
-      localStorage.removeItem(key);
-      sessionStorage.removeItem(key);
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(LEGACY_TOKEN_KEY);
+      sessionStorage.removeItem(TOKEN_KEY);
+      sessionStorage.removeItem(LEGACY_TOKEN_KEY);
     }
   } catch {
     // Ignore storage errors
   }
 }
 
-export function getToken() {
-  return readStorage(TOKEN_KEY) || readStorage(LEGACY_TOKEN_KEY);
-}
-
-export function setToken(token) {
-  writeStorage(TOKEN_KEY, token || null);
-  writeStorage(LEGACY_TOKEN_KEY, token || null);
-}
-
 export function getRefreshToken() {
-  return readStorage(REFRESH_TOKEN_KEY);
+  return readFromAnyStorage(REFRESH_TOKEN_KEY);
 }
 
 export function setRefreshToken(refreshToken) {
-  writeStorage(REFRESH_TOKEN_KEY, refreshToken || null);
-}
-
-export function getSessionUser() {
   try {
-    const raw = readStorage(SESSION_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-}
-
-export function setSessionUser(user) {
-  try {
-    if (user) {
-      localStorage.setItem(SESSION_KEY, JSON.stringify(user));
+    if (refreshToken) {
+      localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
+      if (sessionStorage.getItem(REFRESH_TOKEN_KEY)) {
+        sessionStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
+      }
     } else {
-      localStorage.removeItem(SESSION_KEY);
-      sessionStorage.removeItem(SESSION_KEY);
+      localStorage.removeItem(REFRESH_TOKEN_KEY);
+      sessionStorage.removeItem(REFRESH_TOKEN_KEY);
     }
   } catch {
     // Ignore storage errors
@@ -86,57 +98,82 @@ export function setSessionUser(user) {
 }
 
 export function clearAuthSession() {
-  setToken(null);
+  setAuthToken(null);
   setRefreshToken(null);
-  setSessionUser(null);
 }
 
-let refreshPromise = null;
+let activeRefreshPromise = null;
 
-async function refreshTokenOnce() {
-  if (refreshPromise) return refreshPromise;
+async function refreshAccessTokenOnce() {
+  if (activeRefreshPromise) {
+    return activeRefreshPromise;
+  }
 
-  refreshPromise = (async () => {
+  activeRefreshPromise = (async () => {
     const refreshToken = getRefreshToken();
-    if (!refreshToken) return null;
 
     try {
-      const res = await fetch(`${API_BASE_URL}/auth/refresh`, {
+      const response = await fetch(`${BASE_URL}/auth/refresh`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refreshToken }),
+        credentials: 'include',
+        body: JSON.stringify(refreshToken ? { refreshToken } : {}),
       });
 
-      if (!res.ok) return null;
+      if (!response.ok) return null;
 
-      const payload = await res.json().catch(() => null);
-      const data = payload?.data ?? payload;
-      const nextToken = data?.accessToken || data?.token || null;
+      const data = await response.json().catch(() => null);
+      const payload =
+        data?.data && typeof data.data === 'object' ? data.data : data;
+      const nextToken =
+        payload?.accessToken || payload?.token || data?.accessToken || null;
+      const nextRefresh = payload?.refreshToken || data?.refreshToken || null;
 
       if (nextToken) {
-        setToken(nextToken);
+        setAuthToken(nextToken);
+      }
+      if (nextRefresh) {
+        setRefreshToken(nextRefresh);
       }
       return nextToken;
     } catch {
       return null;
     } finally {
-      refreshPromise = null;
+      activeRefreshPromise = null;
     }
   })();
 
-  return refreshPromise;
+  return activeRefreshPromise;
+}
+
+function resolveRequestUrl(endpoint) {
+  if (/^https?:\/\//i.test(endpoint)) {
+    return endpoint;
+  }
+
+  const withSlash = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  if (withSlash === '/api') {
+    return BASE_URL;
+  }
+  if (withSlash.startsWith('/api/')) {
+    return `${BASE_URL.replace(/\/api$/i, '')}${withSlash}`;
+  }
+  return `${BASE_URL}${withSlash}`;
 }
 
 export async function apiRequest(endpoint, options = {}) {
-  const normalizedEndpoint = endpoint.startsWith('/')
-    ? endpoint
-    : `/${endpoint}`;
-  const method = String(options.method || 'GET').toUpperCase();
+  const url = resolveRequestUrl(endpoint);
+  const parsedUrl = new URL(url);
+  const normalizedEndpoint =
+    parsedUrl.pathname.replace(/^\/api(?=\/|$)/i, '') || '/';
   const isRetried = Boolean(options._retried);
-  const token = getToken();
 
-  const headers = new Headers(options.headers || {});
-  if (!headers.has('Content-Type') && !(options.body instanceof FormData)) {
+  const token = getAuthToken();
+  const headers = new Headers(options.headers);
+  const isFormData =
+    typeof FormData !== 'undefined' && options.body instanceof FormData;
+
+  if (!isFormData && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
   if (token && !headers.has('Authorization')) {
@@ -144,31 +181,30 @@ export async function apiRequest(endpoint, options = {}) {
   }
 
   const { _retried, ...fetchOptions } = options;
-  const config = {
-    ...fetchOptions,
-    method,
-    headers,
-  };
 
-  if (options.body !== undefined && options.body !== null && method !== 'GET' && method !== 'HEAD') {
-    config.body =
-      typeof options.body === 'string' || options.body instanceof FormData
-        ? options.body
-        : JSON.stringify(options.body);
+  let response;
+  try {
+    response = await fetch(url, {
+      credentials: 'include',
+      ...fetchOptions,
+      headers,
+    });
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error;
+    throw new ApiConnectionError('Unable to reach the WorkPulse API.', {
+      cause: error,
+    });
   }
-
-  const response = await fetch(`${API_BASE_URL}${normalizedEndpoint}`, config);
 
   if (
     response.status === 401 &&
     !isRetried &&
     !AUTH_NO_REFRESH_PATHS.has(normalizedEndpoint)
   ) {
-    const nextToken = await refreshTokenOnce();
+    const nextToken = await refreshAccessTokenOnce();
     if (nextToken) {
-      return apiRequest(normalizedEndpoint, {
+      return apiRequest(url, {
         ...fetchOptions,
-        method,
         _retried: true,
       });
     }
@@ -189,7 +225,17 @@ export async function apiRequest(endpoint, options = {}) {
     const message =
       (typeof payload === 'object' && (payload?.message || payload?.error)) ||
       `Request failed with status ${response.status}`;
-    throw new ApiError(message, response.status, payload);
+    const seconds = Number(response.headers.get('Retry-After'));
+    const finalMessage =
+      response.status === 429 && Number.isInteger(seconds) && seconds > 0
+        ? `${message} Try again in ${seconds} seconds.`
+        : message;
+
+    const err = new Error(finalMessage);
+    err.status = response.status;
+    err.payload = payload;
+    err.data = payload;
+    throw err;
   }
 
   if (
@@ -204,82 +250,63 @@ export async function apiRequest(endpoint, options = {}) {
   return payload;
 }
 
-function buildQuery(params = {}) {
-  const searchParams = new URLSearchParams();
-  Object.entries(params).forEach(([key, value]) => {
-    if (value !== undefined && value !== null && value !== '') {
-      searchParams.set(key, String(value));
-    }
+function serializeBody(data) {
+  if (data === undefined) return undefined;
+  if (
+    (typeof FormData !== 'undefined' && data instanceof FormData) ||
+    typeof data === 'string'
+  ) {
+    return data;
+  }
+  return JSON.stringify(data);
+}
+
+export function get(endpoint, options = {}) {
+  return apiRequest(endpoint, { ...options, method: 'GET' });
+}
+
+export function post(endpoint, data, options = {}) {
+  return apiRequest(endpoint, {
+    ...options,
+    method: 'POST',
+    body: serializeBody(data),
   });
-  const query = searchParams.toString();
-  return query ? `?${query}` : '';
 }
 
-export const api = {
-  get: (endpoint, params, options = {}) =>
-    apiRequest(`${endpoint}${buildQuery(params)}`, { ...options, method: 'GET' }),
-  post: (endpoint, body, options = {}) =>
-    apiRequest(endpoint, { ...options, method: 'POST', body }),
-  put: (endpoint, body, options = {}) =>
-    apiRequest(endpoint, { ...options, method: 'PUT', body }),
-  patch: (endpoint, body, options = {}) =>
-    apiRequest(endpoint, { ...options, method: 'PATCH', body }),
-  delete: (endpoint, options = {}) =>
-    apiRequest(endpoint, { ...options, method: 'DELETE' }),
-};
-
-function persistAuthPayload(payload) {
-  const data = payload?.data ?? payload;
-  const user = data?.user ?? null;
-  const token = data?.accessToken || data?.token || null;
-  const refreshToken = data?.refreshToken || null;
-
-  if (token) setToken(token);
-  if (refreshToken) setRefreshToken(refreshToken);
-  if (user) setSessionUser(user);
-  return { user, token, refreshToken, raw: data };
+export function put(endpoint, data, options = {}) {
+  return apiRequest(endpoint, {
+    ...options,
+    method: 'PUT',
+    body: serializeBody(data),
+  });
 }
 
-export const authAPI = {
-  sendOtp: (email) =>
-    api.post('/auth/send-otp', { email }),
-  verifyOtp: async (email, otp) => {
-    const res = await api.post('/auth/verify-otp', { email, otp });
-    persistAuthPayload(res);
-    return res;
-  },
-  register: async (payload) => {
-    const res = await api.post('/auth/register', payload);
-    persistAuthPayload(res);
-    return res;
-  },
-  login: async (credentials) => {
-    const res = await api.post('/auth/login', credentials);
-    persistAuthPayload(res);
-    return res;
-  },
-  googleSignIn: async (credentialOrToken) => {
-    const res = await api.post('/auth/google', { credential: credentialOrToken });
-    persistAuthPayload(res);
-    return res;
-  },
-  logout: async () => {
-    const refreshToken = getRefreshToken();
-    try {
-      await api.post('/auth/logout', { refreshToken });
-    } finally {
-      clearAuthSession();
-    }
-  },
-  me: () => api.get('/auth/me'),
+export function patch(endpoint, data, options = {}) {
+  return apiRequest(endpoint, {
+    ...options,
+    method: 'PATCH',
+    body: serializeBody(data),
+  });
+}
+
+export function del(endpoint, options = {}) {
+  return apiRequest(endpoint, { ...options, method: 'DELETE' });
+}
+
+const apiClient = {
+  getAuthToken,
+  setAuthToken,
+  getRefreshToken,
+  setRefreshToken,
+  clearAuthSession,
+  apiRequest,
+  get,
+  post,
+  put,
+  patch,
+  delete: del,
+  ApiConnectionError,
 };
 
-export const projectsAPI = {
-  getAll: (params = {}) => api.get('/projects', params),
-  getById: (id) => api.get(`/projects/${id}`),
-  create: (data) => api.post('/projects', data),
-  update: (id, data) => api.patch(`/projects/${id}`, data),
-  remove: (id) => api.delete(`/projects/${id}`),
-};
-
-export default api;
+export { apiClient };
+export default apiClient;

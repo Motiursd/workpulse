@@ -18,14 +18,18 @@ function normalizeErrorMessage(err, fallback = "Authentication request failed.")
 
 function clearAuthStorage() {
   try {
-    localStorage.removeItem("workpulse_token");
-    localStorage.removeItem("workpulse_refresh_token");
-    localStorage.removeItem("workpulse_session");
-    localStorage.removeItem("workpulse_user");
-    localStorage.removeItem("workpulse_current_user");
-    sessionStorage.removeItem("workpulse_token");
-    sessionStorage.removeItem("workpulse_refresh_token");
-    sessionStorage.removeItem("workpulse_current_user");
+    const keys = [
+      "workpulse_token",
+      "workpulse_auth_token",
+      "workpulse_refresh_token",
+      "workpulse_session",
+      "workpulse_user",
+      "workpulse_current_user",
+    ];
+    for (const key of keys) {
+      localStorage.removeItem(key);
+      sessionStorage.removeItem(key);
+    }
   } catch {
     // Ignore storage errors
   }
