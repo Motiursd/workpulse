@@ -17,8 +17,14 @@ const AppContext = createContext(null);
 
 const DEFAULT_LOCAL_API = "http://localhost:5000";
 const LIVE_FALLBACK_URL = "https://workpulse-app-2026.onrender.com";
+
+const viteEnv =
+  typeof import.meta !== "undefined" && import.meta.env
+    ? import.meta.env
+    : {};
+
 const RAW_API_URL = String(
-  import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || ""
+  viteEnv.VITE_API_URL || viteEnv.VITE_API_BASE_URL || ""
 ).trim();
 
 function sanitizeUrl(raw) {
@@ -44,7 +50,7 @@ function resolveApiBase() {
   }
 
   if (
-    import.meta.env.DEV &&
+    viteEnv.DEV &&
     typeof window !== "undefined" &&
     (window.location.hostname === "localhost" ||
       window.location.hostname === "127.0.0.1")
@@ -551,4 +557,5 @@ export function useApp() {
   return useContext(AppContext);
 }
 
+export { apiClient };
 export default AppContext;
