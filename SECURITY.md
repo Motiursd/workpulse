@@ -1,26 +1,17 @@
-# Security Policy
+﻿# Security Policy - WorkPulse
 
 ## Supported Versions
-
-Active security updates are provided for the current release line and `main` branch of WorkPulse.
-
-| Version | Supported |
-| ------- | --------- |
-| 1.x (latest / `main`) | :white_check_mark: |
-| 0.x (legacy) | :x: |
+Active development and security fixes are maintained on the `main` branch and latest release branches.
 
 ## Reporting a Vulnerability
+Please do not open public GitHub issues for security vulnerabilities.
+- Contact the repository maintainers privately via `motiur0883@gmail.com` (or repository security contact).
+- Include reproduction steps, affected files/endpoints (`server/`, `src/`), and potential impact.
+- Expect an initial acknowledgment within 72 hours.
 
-Please do **not** report security vulnerabilities through public GitHub issues or pull requests.
-
-- **Where to report:** Send a private email to `motiur0883@gmail.com` with the subject line `[SECURITY] WorkPulse Vulnerability Report`.
-- **What to include:** Affected component or endpoint, steps to reproduce, request/response examples (without live secrets), and potential impact.
-- **Response & updates:** Expect an initial acknowledgment within **48 hours** and status updates at least once every **5 business days** until resolved.
-- **Accepted vs. declined reports:** Confirmed vulnerabilities are prioritized for remediation in a security patch or pull request before public disclosure. If a report is out of scope or cannot be reproduced, you will receive a brief explanation with the reasoning.
-
-## Security Controls
-
-- **Database:** PostgreSQL (`pg`) with parameterized queries (`$1`, `$2`) and `TIMESTAMPTZ` timestamps.
-- **Authentication & Secrets:** Production startup fails fast if `JWT_SECRET` or `JWT_REFRESH_SECRET` is missing or shorter than 16 characters; refresh tokens use `HttpOnly` cookies with `SameSite` and `Secure` flags in production.
-- **Token, OTP & Audit Persistence:** OTPs, password reset codes, revoked JWT `jti` entries, and audit logs are persisted in PostgreSQL with attempt limits and expiration checks.
-- **Transport & Headers:** Helmet CSP/COOP headers, CORS origin allowlisting, same-origin checks for cookie-authenticated mutations, payload sanitization, and auth/write/API rate limiters.
+## Security Controls in WorkPulse
+- **JWT & Token Guards:** Production startup enforces explicit `ACCESS_TOKEN_SECRET` and `REFRESH_TOKEN_SECRET` values in `server/app.js` (no insecure fallback defaults).
+- **Rate Limiting:** Route-level and app-level limiters (`authLimiter`, `apiLimiter`, `writeLimiter`) protect auth and mutating endpoints.
+- **CORS & Origins:** Explicit allow-listing via `CORS_ORIGINS` and `CLIENT_URL`.
+- **Database Security:** Parameterized PostgreSQL queries (`DATABASE_URL`), `bcrypt` password hashing (`BCRYPT_SALT_ROUNDS`), and role/permission guards (`server/middleware/securityGuards.js`).
+- **Mock Mode Isolation:** Frontend mock fixtures remain strictly opt-in (`VITE_USE_MOCK=true`) and must not be enabled in production builds.
