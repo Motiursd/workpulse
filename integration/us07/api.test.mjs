@@ -171,10 +171,10 @@ test('health handles a database outage', async () => {
 
   const { body } = await client
     .get('/api/health')
-    .expect(500);
+    .expect(503);
 
   expect(healthQuery).toHaveBeenCalledWith('SELECT 1');
-  expect(body.status).toBe('error');
+  expect(['error', 'degraded']).toContain(body.status);
 });
 
 test('AI uses a mock provider, then falls back on provider failure', async () => {

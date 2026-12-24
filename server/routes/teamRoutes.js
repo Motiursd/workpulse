@@ -20,7 +20,15 @@ import {
 const router = Router();
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-const ALLOWED_ROLES = ['admin', 'member', 'lead', 'viewer', 'dev', 'qa'];
+const ALLOWED_ROLES = [
+  'admin',
+  'member',
+  'lead',
+  'viewer',
+  'dev',
+  'developer',
+  'qa',
+];
 const ALLOWED_STATUSES = [
   'Active',
   'Invited',

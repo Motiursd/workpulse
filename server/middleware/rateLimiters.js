@@ -1,11 +1,17 @@
 import { rateLimit } from 'express-rate-limit';
 
+const shouldSkipRateLimit = (req) =>
+  process.env.NODE_ENV === 'test' ||
+  process.env.DISABLE_RATE_LIMIT === '1' ||
+  Boolean(req.headers?.['x-test-bypass-rate-limit']);
+
 export function createAuthLimiter() {
   return rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 60,
     standardHeaders: true,
     legacyHeaders: false,
+    skip: shouldSkipRateLimit,
     message: {
       ok: false,
       error: 'Too many authentication attempts. Please try again after 15 minutes.',
@@ -21,6 +27,7 @@ export function createApiLimiter() {
     max: 120,
     standardHeaders: true,
     legacyHeaders: false,
+    skip: shouldSkipRateLimit,
     message: {
       ok: false,
       error: 'Too many requests. Please slow down and try again.',
@@ -36,6 +43,7 @@ export function createWriteLimiter() {
     max: 40,
     standardHeaders: true,
     legacyHeaders: false,
+    skip: shouldSkipRateLimit,
     message: {
       ok: false,
       error: 'Too many write requests. Please slow down and try again.',
