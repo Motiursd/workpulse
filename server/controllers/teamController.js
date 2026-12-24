@@ -47,6 +47,38 @@ function getWorkspaceId(req) {
   );
 }
 
+function validateMemberBody(body, isUpdate) {
+  if (body.name !== undefined) {
+    if (typeof body.name !== 'string' || body.name.trim().length === 0) {
+      return 'Invalid name';
+    }
+  }
+  if (body.department !== undefined) {
+    if (typeof body.department !== 'string' || body.department.trim().length === 0) {
+      return 'Invalid department';
+    }
+  }
+  if (body.role !== undefined) {
+    if (typeof body.role !== 'string' || body.role.trim().length === 0) {
+      return 'Invalid role';
+    }
+  }
+  if (body.activeTasks !== undefined) {
+    if (!Number.isInteger(body.activeTasks) || body.activeTasks < 0 || body.activeTasks > 10000) {
+      return 'Invalid activeTasks';
+    }
+  }
+  if (body.capacity !== undefined) {
+    if (!Number.isInteger(body.capacity) || body.capacity < 0 || body.capacity > 100) {
+      return 'Invalid capacity';
+    }
+  }
+  if (!isUpdate && (typeof body.name !== 'string' || body.name.trim().length === 0)) {
+    return 'Name is required';
+  }
+  return null;
+}
+
 export async function listMembers(req, res) {
   try {
     const workspaceId = getWorkspaceId(req);
@@ -119,6 +151,11 @@ export async function saveMember(req, res) {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const workspaceId = getWorkspaceId(req);
 
+  const validationError = validateMemberBody(body, Boolean(id));
+  if (validationError) {
+    return fail(res, 400, validationError);
+  }
+
   if (!hasDatabasePool()) {
     try {
       const store = getMemoryTeamMap(req);
@@ -151,11 +188,14 @@ export async function saveMember(req, res) {
       const member = {
         id: memberId,
         workspaceId: body.workspaceId ?? current?.workspaceId ?? workspaceId,
-        name: body.name ?? current?.name ?? '',
+        name: body.name !== undefined ? body.name.trim() : current?.name ?? '',
         email,
-        role: body.role ?? current?.role ?? 'Member',
-        department: body.department ?? current?.department ?? 'General',
-        status: body.status ?? current?.status ?? 'Active',
+        role: body.role !== undefined ? body.role.trim() : current?.role ?? 'Member',
+        department:
+          body.department !== undefined
+            ? body.department.trim()
+            : current?.department ?? 'General',
+        status: body.status !== undefined ? body.status.trim() : current?.status ?? 'Active',
         activeTasks: Number(body.activeTasks ?? current?.activeTasks ?? 0),
         createdAt: current?.createdAt ?? nowIso,
         updatedAt: nowIso,
@@ -216,11 +256,14 @@ export async function saveMember(req, res) {
     const member = {
       id: memberId,
       workspaceId: body.workspaceId ?? current?.workspaceId ?? workspaceId,
-      name: body.name ?? current?.name ?? '',
+      name: body.name !== undefined ? body.name.trim() : current?.name ?? '',
       email,
-      role: body.role ?? current?.role ?? 'Member',
-      department: body.department ?? current?.department ?? 'General',
-      status: body.status ?? current?.status ?? 'Active',
+      role: body.role !== undefined ? body.role.trim() : current?.role ?? 'Member',
+      department:
+        body.department !== undefined
+          ? body.department.trim()
+          : current?.department ?? 'General',
+      status: body.status !== undefined ? body.status.trim() : current?.status ?? 'Active',
       activeTasks: Number(body.activeTasks ?? current?.activeTasks ?? 0),
       createdAt: current?.createdAt ?? nowIso,
       updatedAt: nowIso,

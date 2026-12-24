@@ -181,10 +181,12 @@ function normalizeTaskQuery(req, res, next) {
 }
 
 function attachTaskActorMetadata(req, _res, next) {
-  if (req.user && req.body && typeof req.body === 'object') {
-    if (!req.body.userId) req.body.userId = req.user.id;
-    if (!req.body.userEmail) req.body.userEmail = req.user.email;
-    if (!req.body.createdBy) req.body.createdBy = req.user.id;
+  if (req.user) {
+    req.actor = {
+      userId: req.user.id,
+      userEmail: req.user.email,
+      createdBy: req.user.id,
+    };
   }
   return next();
 }
@@ -234,9 +236,9 @@ router.get('/timeline', requireAuth, normalizeTaskQuery, listTasks);
 router.get('/:id', requireAuth, validateTaskId, getTask);
 router.use('/:id/comments', validateTaskId, taskCommentRoutes);
 router.use('/:id/attachments', validateTaskId, taskAttachmentRoutes);
-router.post('/', requireAuth, requireAdmin, attachTaskActorMetadata, validateDateRange, createCheck, saveTask);
-router.patch('/:id', requireAuth, requireAdmin, requireNonEmptyPatchBody, validateTaskId, validateDateRange, patchCheck, saveTask);
-router.patch('/:id/dates', requireAuth, requireAdmin, requireNonEmptyPatchBody, validateTaskId, validateDateRange, patchCheck, saveTask);
+router.post('/', requireAuth, requireAdmin, validateDateRange, createCheck, attachTaskActorMetadata, saveTask);
+router.patch('/:id', requireAuth, requireAdmin, requireNonEmptyPatchBody, validateTaskId, validateDateRange, patchCheck, attachTaskActorMetadata, saveTask);
+router.patch('/:id/dates', requireAuth, requireAdmin, requireNonEmptyPatchBody, validateTaskId, validateDateRange, patchCheck, attachTaskActorMetadata, saveTask);
 router.patch('/:id/status', requireAuth, validateTaskId, updateTaskStatus);
 router.delete('/:id', requireAuth, requireAdmin, validateTaskId, deleteTask);
 

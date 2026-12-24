@@ -6,7 +6,14 @@ import { pool } from '../db.js';
 const fallbackTasksStore = new Map();
 const fallbackProjectsStore = new Map();
 
-function hasDatabasePool() {
+function hasDatabasePool(req) {
+  if (
+    process.env.NODE_ENV === 'test' &&
+    (req?.app?.locals?.projects instanceof Map ||
+      req?.app?.locals?.tasks instanceof Map)
+  ) {
+    return false;
+  }
   return Boolean(
     pool &&
       typeof pool.connect === 'function' &&
@@ -76,7 +83,7 @@ export async function listTasks(req, res) {
   try {
     let data;
 
-    if (!hasDatabasePool()) {
+    if (!hasDatabasePool(req)) {
       const tasksStore = getMemoryTasksMap(req);
       const projectsStore = getMemoryProjectsMap(req);
       const projectNameMap = new Map(
@@ -116,7 +123,7 @@ export async function listTasks(req, res) {
 
 export async function getTask(req, res) {
   try {
-    if (!hasDatabasePool()) {
+    if (!hasDatabasePool(req)) {
       const tasksStore = getMemoryTasksMap(req);
       const projectsStore = getMemoryProjectsMap(req);
       const rawTask = tasksStore.get(req.params.id);
@@ -150,7 +157,7 @@ export async function saveTask(req, res) {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const { projectId, project, ...fields } = body;
 
-  if (!hasDatabasePool()) {
+  if (!hasDatabasePool(req)) {
     try {
       const tasksStore = getMemoryTasksMap(req);
       const projectsStore = getMemoryProjectsMap(req);
@@ -373,7 +380,7 @@ export async function deleteTask(req, res) {
   try {
     const { id } = req.params;
 
-    if (!hasDatabasePool()) {
+    if (!hasDatabasePool(req)) {
       const tasksStore = getMemoryTasksMap(req);
       if (!tasksStore.has(id)) {
         return fail(res, 404, 'Task not found');

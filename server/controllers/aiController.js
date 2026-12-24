@@ -65,10 +65,17 @@ export function createAssist(options = {}) {
         });
       }
 
+      const { mode: _ignoredMode, ...restResult } = result || {};
+      const payload = {
+        ...restResult,
+        reply: restResult?.reply ?? '',
+        fallback: Boolean(restResult?.fallback),
+      };
+
       return ok(
         res,
-        result?.fallback ? 'Fallback response' : 'AI response',
-        result
+        payload.fallback ? 'Fallback response' : 'AI response',
+        payload
       );
     } catch (err) {
       return fail(

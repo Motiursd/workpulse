@@ -29,9 +29,14 @@ const ALLOWED_STATUSES = [
   'Completed',
 ];
 
+function nonEmptyText(max) {
+  return (value) =>
+    typeof value === 'string' && value.trim().length > 0 && value.length <= max;
+}
+
 const createCheck = validate(
   {
-    name: text(150),
+    name: nonEmptyText(150),
     category: text(100),
     lead: text(120),
     description: text(2000),
@@ -44,7 +49,7 @@ const createCheck = validate(
 
 const patchCheck = validate(
   {
-    name: text(150),
+    name: nonEmptyText(150),
     category: text(100),
     lead: text(120),
     description: text(2000),
@@ -186,6 +191,7 @@ router.patch(
   requireAuth,
   requireAdmin,
   validateProjectId,
+  attachActorMetadata,
   patchCheck,
   saveProject
 );
@@ -194,6 +200,7 @@ router.put(
   requireAuth,
   requireAdmin,
   validateProjectId,
+  attachActorMetadata,
   patchCheck,
   saveProject
 );

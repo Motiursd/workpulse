@@ -4,7 +4,7 @@ export function ok(res, message, data, status = 200) {
   return res.status(status).json({
     success: true,
     message,
-    data
+    data,
   });
 }
 
@@ -12,15 +12,15 @@ export function fail(res, status, message) {
   return res.status(status).json({
     success: false,
     message,
-    data: null
+    data: null,
   });
 }
 
-export const text = max => value =>
+export const text = (max) => (value) =>
   typeof value === 'string' && value.length <= max;
 
 export function date(value) {
-  if (value === '') return true;
+  if (value === '' || value === null) return true;
 
   if (
     typeof value !== 'string' ||
@@ -31,8 +31,10 @@ export function date(value) {
 
   const parsed = new Date(value);
 
-  return !Number.isNaN(parsed.getTime()) &&
-    parsed.toISOString().slice(0, 10) === value;
+  return (
+    !Number.isNaN(parsed.getTime()) &&
+    parsed.toISOString().slice(0, 10) === value
+  );
 }
 
 export function validate(rules, required) {
@@ -62,9 +64,10 @@ export function validate(rules, required) {
       }
     }
 
-    const fields = req.method === 'PATCH'
-      ? required.filter(key => Object.hasOwn(body, key))
-      : required;
+    const fields =
+      req.method === 'PATCH'
+        ? required.filter((key) => Object.hasOwn(body, key))
+        : required;
 
     const result = validatePayload(body, fields);
 
@@ -77,7 +80,7 @@ export function validate(rules, required) {
 }
 
 export function jsonError(err, req, res, next) {
-  if (err.type === 'entity.parse.failed') {
+  if (err?.type === 'entity.parse.failed') {
     return fail(res, 400, 'Invalid JSON');
   }
 

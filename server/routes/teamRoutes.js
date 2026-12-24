@@ -30,6 +30,11 @@ const ALLOWED_STATUSES = [
   'On Leave',
 ];
 
+function nonEmptyText(max) {
+  return (value) =>
+    typeof value === 'string' && value.trim().length > 0 && value.length <= max;
+}
+
 function isValidEmail(v) {
   return (
     typeof v === 'string' &&
@@ -59,10 +64,10 @@ function isValidActiveTasks(v) {
 
 const createMemberCheck = validate(
   {
-    name: text(120),
+    name: nonEmptyText(120),
     email: isValidEmail,
     role: isValidRole,
-    department: text(100),
+    department: nonEmptyText(100),
     title: text(120),
     status: isValidStatus,
     capacity: isValidCapacity,
@@ -73,10 +78,10 @@ const createMemberCheck = validate(
 
 const patchMemberCheck = validate(
   {
-    name: text(120),
+    name: nonEmptyText(120),
     email: isValidEmail,
     role: isValidRole,
-    department: text(100),
+    department: nonEmptyText(100),
     title: text(120),
     status: isValidStatus,
     capacity: isValidCapacity,
