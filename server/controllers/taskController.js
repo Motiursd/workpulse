@@ -28,6 +28,19 @@ function getMemoryProjectsMap(req) {
   return fallbackProjectsStore;
 }
 
+function normalizeDueDate(val) {
+  if (val === undefined || val === null) return null;
+  const trimmed = String(val).trim();
+  return trimmed ? trimmed : null;
+}
+
+function normalizeProgress(val, fallback = 0) {
+  if (val === undefined || val === null || val === '') return fallback;
+  const num = Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(0, Math.min(100, Math.trunc(num)));
+}
+
 function mapTaskRow(row, projectNameMap = null) {
   if (!row) return null;
   const payload = row.data && typeof row.data === 'object' ? row.data : {};
@@ -48,25 +61,15 @@ function mapTaskRow(row, projectNameMap = null) {
     status: row.status ?? payload.status ?? 'Todo',
     priority: row.priority ?? payload.priority ?? 'Medium',
     assignee: row.assignee ?? payload.assignee ?? 'Unassigned',
+    startDate: row.start_date ?? row.startDate ?? payload.startDate ?? '',
     dueDate: row.due_date ?? row.dueDate ?? payload.dueDate ?? '',
+    progressPercent: normalizeProgress(
+      row.progress_percent ?? row.progressPercent ?? payload.progressPercent,
+      0
+    ),
     createdAt: row.created_at ?? row.createdAt ?? payload.createdAt ?? null,
     updatedAt: row.updated_at ?? row.updatedAt ?? payload.updatedAt ?? null,
   };
-}
-
-async function fetchProjectMap(clientOrPool, ids = []) {
-  const uniqueIds = [...new Set(ids.filter(Boolean).map(String))];
-  const map = new Map();
-  if (!uniqueIds.length) return map;
-
-  const res = await clientOrPool.query(
-    `SELECT id, name FROM projects WHERE id = ANY($1::text[])`,
-    [uniqueIds]
-  );
-  for (const row of res.rows) {
-    map.set(String(row.id), row.name);
-  }
-  return map;
 }
 
 export async function listTasks(req, res) {
@@ -200,7 +203,12 @@ export async function saveTask(req, res) {
         status: fields.status ?? current?.status ?? 'Todo',
         priority: fields.priority ?? current?.priority ?? 'Medium',
         assignee: fields.assignee ?? current?.assignee ?? 'Unassigned',
+        startDate: fields.startDate ?? current?.startDate ?? '',
         dueDate: fields.dueDate ?? current?.dueDate ?? '',
+        progressPercent: normalizeProgress(
+          fields.progressPercent,
+          current?.progressPercent ?? 0
+        ),
         createdAt: current?.createdAt ?? nowIso,
         updatedAt: nowIso,
       };
@@ -285,7 +293,11 @@ export async function saveTask(req, res) {
       status: fields.status ?? current?.status ?? 'Todo',
       priority: fields.priority ?? current?.priority ?? 'Medium',
       assignee: fields.assignee ?? current?.assignee ?? 'Unassigned',
-      dueDate: fields.dueDate ?? current?.dueDate ?? '',
+      dueDate: normalizeDueDate(fields.dueDate ?? current?.dueDate ?? null),
+      progressPercent: normalizeProgress(
+        fields.progressPercent,
+        current?.progressPercent ?? 0
+      ),
       createdAt: current?.createdAt ?? nowIso,
       updatedAt: nowIso,
     };
@@ -343,7 +355,7 @@ export async function saveTask(req, res) {
 
     await client.query('COMMIT');
 
-    const projectMap = await fetchProjectMap(pool, [task.projectId]);
+    const projectMap = new Map([[String(linkedProject.id), linkedProject.name || '']]);
     const data = mapTaskRow(savedRow, projectMap);
 
     return id

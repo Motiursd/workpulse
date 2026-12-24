@@ -6,6 +6,7 @@ function fallback(reason, details = {}) {
     reply: baseReply,
     fallback: true,
     reason,
+    mode: details.mode || 'general',
   };
 }
 
@@ -13,7 +14,9 @@ function resolveMode(mode, prompt = '') {
   const normalizedMode = String(mode || '').trim().toLowerCase();
   if (
     normalizedMode === 'summarize_tasks' ||
-    normalizedMode === 'project_brief'
+    normalizedMode === 'project_brief' ||
+    normalizedMode === 'task_suggestions' ||
+    normalizedMode === 'risk_analysis'
   ) {
     return normalizedMode;
   }
@@ -29,14 +32,26 @@ function resolveMode(mode, prompt = '') {
   }
 
   if (
-    text.includes('summarize') ||
-    text.includes('summary') ||
-    text.includes('sprint') ||
-    text.includes('blocker') ||
+    text.includes('risk') ||
+    text.includes('edge case') ||
+    text.includes('blocker')
+  ) {
+    return 'risk_analysis';
+  }
+
+  if (
     text.includes('break down') ||
     text.includes('subtask') ||
-    text.includes('risk') ||
-    text.includes('edge case')
+    text.includes('suggest tasks') ||
+    text.includes('task suggestions')
+  ) {
+    return 'task_suggestions';
+  }
+
+  if (
+    text.includes('summarize') ||
+    text.includes('summary') ||
+    text.includes('sprint')
   ) {
     return 'summarize_tasks';
   }
@@ -63,10 +78,35 @@ function buildSystemInstruction(mode) {
     ].join(' ');
   }
 
+  if (mode === 'task_suggestions') {
+    return [
+      'You are WorkPulse AI Assistant.',
+      'Propose concrete, prioritized engineering and QA subtasks based on the goal and existing tasks.',
+      'Group items clearly (Frontend, Backend, QA/Ops) and avoid inventing unrelated requirements.',
+    ].join(' ');
+  }
+
+  if (mode === 'risk_analysis') {
+    return [
+      'You are WorkPulse AI Assistant.',
+      'Identify delivery, security, data, and dependency risks with practical mitigations and severity levels.',
+    ].join(' ');
+  }
+
   return [
     'You are WorkPulse AI Assistant.',
     'Help summarize tasks, organize action items, and generate structured project briefs clearly and concisely.',
   ].join(' ');
+}
+
+function sanitizeProjectForPrompt(project) {
+  if (!project || typeof project !== 'object') return null;
+  return {
+    id: project.id ?? null,
+    name: String(project.name || project.title || '').slice(0, 180),
+    status: String(project.status || '').slice(0, 60),
+    description: String(project.description || '').slice(0, 800),
+  };
 }
 
 function buildUserPrompt({ prompt, context, mode, tasks, project }) {
@@ -76,19 +116,20 @@ function buildUserPrompt({ prompt, context, mode, tasks, project }) {
     parts.push(`Mode: ${mode}`);
   }
 
-  if (project && typeof project === 'object') {
-    parts.push(`Project Details: ${JSON.stringify(project)}`);
+  const safeProject = sanitizeProjectForPrompt(project);
+  if (safeProject && (safeProject.name || safeProject.description || safeProject.id)) {
+    parts.push(`Project Details: ${JSON.stringify(safeProject)}`);
   }
 
   if (Array.isArray(tasks) && tasks.length > 0) {
     const formattedTasks = tasks
       .slice(0, 50)
       .map((t, idx) => {
-        if (typeof t === 'string') return `${idx + 1}. ${t}`;
-        const title = t?.title || t?.name || 'Untitled Task';
-        const status = t?.status ? ` [${t.status}]` : '';
-        const assignee = t?.assignee ? ` — Owner: ${t.assignee}` : '';
-        const due = t?.dueDate ? ` — Due: ${t.dueDate}` : '';
+        if (typeof t === 'string') return `${idx + 1}. ${t.slice(0, 240)}`;
+        const title = String(t?.title || t?.name || 'Untitled Task').slice(0, 160);
+        const status = t?.status ? ` [${String(t.status).slice(0, 40)}]` : '';
+        const assignee = t?.assignee ? ` — Owner: ${String(t.assignee).slice(0, 80)}` : '';
+        const due = t?.dueDate ? ` — Due: ${String(t.dueDate).slice(0, 40)}` : '';
         return `${idx + 1}. ${title}${status}${assignee}${due}`;
       })
       .join('\n');
@@ -122,20 +163,7 @@ function buildStructuredFallbackReply({ prompt, mode, tasks, project }) {
     ].join('\n');
   }
 
-  if (lower.includes('break down') || lower.includes('subtask')) {
-    return [
-      '## Actionable Task Breakdown',
-      `- **Target:** ${cleanPrompt}`,
-      '### Frontend Tasks',
-      '- Build/update UI components, form/input states, and loading/error/empty views',
-      '- Wire API service calls and verify responsive layout across screens',
-      '### Backend & QA Tasks',
-      '- Validate request payload, auth/permissions, and structured response format',
-      '- Test edge cases, error responses, and end-to-end integration',
-    ].join('\n');
-  }
-
-  if (lower.includes('risk') || lower.includes('edge case')) {
+  if (effectiveMode === 'risk_analysis' || lower.includes('risk') || lower.includes('edge case')) {
     return [
       '## Key Risks & Edge Cases',
       `- **Scope:** ${cleanPrompt}`,
@@ -145,6 +173,19 @@ function buildStructuredFallbackReply({ prompt, mode, tasks, project }) {
       '### Failure Points & Mitigation',
       '- Network timeouts, 4xx/5xx API errors, or unexpected non-JSON responses',
       '- Ensure clear user feedback, safe fallbacks, and proper logging',
+    ].join('\n');
+  }
+
+  if (effectiveMode === 'task_suggestions' || lower.includes('break down') || lower.includes('subtask')) {
+    return [
+      '## Actionable Task Breakdown',
+      `- **Target:** ${cleanPrompt}`,
+      '### Frontend Tasks',
+      '- Build/update UI components, form/input states, and loading/error/empty views',
+      '- Wire API service calls and verify responsive layout across screens',
+      '### Backend & QA Tasks',
+      '- Validate request payload, auth/permissions, and structured response format',
+      '- Test edge cases, error responses, and end-to-end integration',
     ].join('\n');
   }
 
@@ -202,7 +243,7 @@ export async function getAssistance(
     !endpoint ||
     !URL.canParse(endpoint)
   ) {
-    return fallback('not_configured', { structuredReply });
+    return fallback('not_configured', { structuredReply, mode: effectiveMode });
   }
 
   const url = new URL(endpoint);
@@ -213,7 +254,7 @@ export async function getAssistance(
     url.search ||
     url.hash
   ) {
-    return fallback('not_configured', { structuredReply });
+    return fallback('not_configured', { structuredReply, mode: effectiveMode });
   }
 
   try {
@@ -244,7 +285,7 @@ export async function getAssistance(
     });
 
     if (!response.ok) {
-      return fallback('unavailable', { structuredReply });
+      return fallback('unavailable', { structuredReply, mode: effectiveMode });
     }
 
     const result = await response.json();
@@ -255,11 +296,11 @@ export async function getAssistance(
       reply.length > 12_000 ||
       reply.includes(key)
     ) {
-      return fallback('unavailable', { structuredReply });
+      return fallback('unavailable', { structuredReply, mode: effectiveMode });
     }
 
-    return { reply: reply.trim(), fallback: false };
+    return { reply: reply.trim(), fallback: false, mode: effectiveMode };
   } catch {
-    return fallback('unavailable', { structuredReply });
+    return fallback('unavailable', { structuredReply, mode: effectiveMode });
   }
 }

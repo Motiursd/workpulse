@@ -3,7 +3,6 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import express from 'express';
-import searchRoutes from './routes/searchRoutes.js';
 import cors from 'cors';
 import helmet from 'helmet';
 import { OAuth2Client } from 'google-auth-library';
@@ -13,6 +12,9 @@ import { ensureWorkpulseSchema } from './workpulse-db.js';
 import projectRoutes from './routes/projectRoutes.js';
 import taskRoutes from './routes/taskRoutes.js';
 import teamRoutes from './routes/teamRoutes.js';
+import notificationRoutes from './routes/notificationRoutes.js';
+import calendarRoutes from './routes/calendarRoutes.js';
+import searchRoutes from './routes/searchRoutes.js';
 import { jsonError } from './management.js';
 import { apiNotFound, errorHandler } from './middleware/http.js';
 import {
@@ -320,6 +322,10 @@ export function createApp(clientUrl, options = {}) {
   app.locals.projects = new Map();
   app.locals.tasks = new Map();
   app.locals.team = new Map();
+  app.locals.taskComments = new Map();
+  app.locals.taskAttachments = new Map();
+  app.locals.calendarMeetings = new Map();
+  app.locals.notifications = new Map();
 
   async function isTokenRevoked(jti) {
     if (!jti) return false;
@@ -476,6 +482,13 @@ export function createApp(clientUrl, options = {}) {
       req.user = null;
       return next();
     }
+  }
+
+  function requireAuth(req, res, next) {
+    if (!req.user) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    return next();
   }
 
   function handleVersion(_req, res) {
@@ -1045,6 +1058,11 @@ export function createApp(clientUrl, options = {}) {
         });
         payload = ticket.getPayload();
       } else {
+        if (isProduction) {
+          return res.status(503).json({
+            error: 'Google Sign-In is not configured on this server.',
+          });
+        }
         const parts = credential.split('.');
         if (parts.length === 3) {
           payload = JSON.parse(
@@ -1262,6 +1280,8 @@ export function createApp(clientUrl, options = {}) {
   app.use('/api/projects', writeLimiter, projectRoutes);
   app.use('/api/tasks', writeLimiter, taskRoutes);
   app.use('/api/team', writeLimiter, teamRoutes);
+  app.use('/api/notifications', writeLimiter, notificationRoutes);
+  app.use('/api/calendar', writeLimiter, calendarRoutes);
   app.use('/api/search', searchRoutes);
 
   // LIVE_SSE_MOUNTED: Heartbeat, online users & SSE stream
@@ -1351,6 +1371,7 @@ export function createApp(clientUrl, options = {}) {
         liveSseClients.delete(res);
       }
     }, 25000);
+    keepAlive.unref?.();
 
     req.on('close', () => {
       clearInterval(keepAlive);
@@ -1365,9 +1386,13 @@ export function createApp(clientUrl, options = {}) {
   app.use('/api/v1/projects', writeLimiter, projectRoutes);
   app.use('/api/v1/tasks', writeLimiter, taskRoutes);
   app.use('/api/v1/team', writeLimiter, teamRoutes);
+  app.use('/api/v1/notifications', writeLimiter, notificationRoutes);
+  app.use('/api/v1/calendar', writeLimiter, calendarRoutes);
+  app.use('/api/v1/search', searchRoutes);
 
   app.post(
     '/api/ai/assist',
+    requireAuth,
     aiRateLimit(),
     validateAssist,
     createAssist(aiOptions)
