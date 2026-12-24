@@ -1,4 +1,4 @@
-import React from "react";
+﻿import React from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 
 import { ThemeProvider } from "./context/ThemeContext";
@@ -11,6 +11,7 @@ import ProtectedRoute from "./components/ProtectedRoute";
 import Navbar from "./components/Navbar";
 import Sidebar from "./components/Sidebar";
 import DashboardLayout from "./components/DashboardLayout";
+import LandingPage from "./pages/LandingPage";
 import Projects from "./pages/Projects";
 import Tasks from "./pages/Tasks";
 import Team from "./pages/Team";
@@ -23,7 +24,7 @@ import Register from "./pages/Register";
 function PublicOnlyRoute({ children }) {
   const { isAuthenticated } = useAuth();
   if (isAuthenticated) {
-    return <Navigate to="/" replace />;
+    return <Navigate to="/app" replace />;
   }
   return children;
 }
@@ -50,9 +51,9 @@ function WorkspaceShell({ children }) {
   );
 }
 
-function ProtectedWorkspace({ children }) {
+function ProtectedWorkspace({ children, requiredPermission }) {
   return (
-    <ProtectedRoute>
+    <ProtectedRoute requiredPermission={requiredPermission} fallbackPath="/app">
       <WorkspaceShell>{children}</WorkspaceShell>
     </ProtectedRoute>
   );
@@ -67,6 +68,10 @@ function App() {
             <BrowserRouter>
               <ErrorBoundary>
                 <Routes>
+                  {/* Public SaaS Landing Page */}
+                  <Route path="/" element={<LandingPage />} />
+
+                  {/* Auth Routes */}
                   <Route
                     path="/login"
                     element={
@@ -83,17 +88,10 @@ function App() {
                       </PublicOnlyRoute>
                     }
                   />
-                  <Route
-                    path="/audit-logs"
-                    element={
-                      <ProtectedWorkspace>
-                        <AuditLogs />
-                      </ProtectedWorkspace>
-                    }
-                  />
 
+                  {/* Protected Workspace Routes */}
                   <Route
-                    path="/"
+                    path="/app"
                     element={
                       <ProtectedWorkspace>
                         <DashboardLayout />
@@ -101,11 +99,7 @@ function App() {
                     }
                   />
                   <Route
-                    path="/dashboard"
-                    element={<Navigate to="/" replace />}
-                  />
-                  <Route
-                    path="/projects"
+                    path="/app/projects"
                     element={
                       <ProtectedWorkspace>
                         <Projects />
@@ -113,7 +107,7 @@ function App() {
                     }
                   />
                   <Route
-                    path="/tasks"
+                    path="/app/tasks"
                     element={
                       <ProtectedWorkspace>
                         <Tasks />
@@ -121,7 +115,7 @@ function App() {
                     }
                   />
                   <Route
-                    path="/team"
+                    path="/app/team"
                     element={
                       <ProtectedWorkspace>
                         <Team />
@@ -129,7 +123,7 @@ function App() {
                     }
                   />
                   <Route
-                    path="/calendar"
+                    path="/app/calendar"
                     element={
                       <ProtectedWorkspace>
                         <Calendar />
@@ -137,13 +131,30 @@ function App() {
                     }
                   />
                   <Route
-                    path="/settings"
+                    path="/app/settings"
                     element={
                       <ProtectedWorkspace>
                         <Settings />
                       </ProtectedWorkspace>
                     }
                   />
+                  <Route
+                    path="/app/audit-logs"
+                    element={
+                      <ProtectedWorkspace>
+                        <AuditLogs />
+                      </ProtectedWorkspace>
+                    }
+                  />
+
+                  {/* Backward-compatible redirects */}
+                  <Route path="/dashboard" element={<Navigate to="/app" replace />} />
+                  <Route path="/projects" element={<Navigate to="/app/projects" replace />} />
+                  <Route path="/tasks" element={<Navigate to="/app/tasks" replace />} />
+                  <Route path="/team" element={<Navigate to="/app/team" replace />} />
+                  <Route path="/calendar" element={<Navigate to="/app/calendar" replace />} />
+                  <Route path="/settings" element={<Navigate to="/app/settings" replace />} />
+                  <Route path="/audit-logs" element={<Navigate to="/app/audit-logs" replace />} />
 
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>
