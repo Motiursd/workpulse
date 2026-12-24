@@ -64,7 +64,8 @@ function isTestRuntime() {
   return (
     process.env.NODE_ENV === 'test' ||
     process.argv.includes('--test') ||
-    Boolean(process.env.NODE_TEST_CONTEXT)
+    Boolean(process.env.NODE_TEST_CONTEXT) ||
+    Boolean(process.env.JEST_WORKER_ID)
   );
 }
 
