@@ -1,9 +1,5 @@
-import { describe, test, expect } from "@jest/globals";
-import fs from "fs";
-import path from "path";
-import { createRequire } from "module";
-
-const require = createRequire(import.meta.url);
+const fs = require("fs");
+const path = require("path");
 
 function createMockRes() {
   const res = {
@@ -49,13 +45,11 @@ describe("Security Testing: guards, RBAC behavior, and audit files", () => {
       mod.default;
 
     if (typeof guardFn !== "function") {
-      // If middleware exports a factory like requireRole("admin"), verify exports exist
       const exportedFns = Object.values(mod).filter((v) => typeof v === "function");
       expect(exportedFns.length).toBeGreaterThan(0);
       return;
     }
 
-    // Check unauthenticated / missing user request
     const reqNoUser = { user: null };
     const resNoUser = createMockRes();
     let nextCalled = false;
@@ -69,7 +63,6 @@ describe("Security Testing: guards, RBAC behavior, and audit files", () => {
       expect([401, 403]).toContain(resNoUser.statusCode);
     }
 
-    // Check allowed admin user if factory pattern is used
     if (guardFn.length <= 1) {
       const adminGuard = guardFn("admin");
       const reqAdmin = { user: { id: "u1", role: "admin", permissions: ["*"] } };
