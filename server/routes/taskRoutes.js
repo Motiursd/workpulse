@@ -19,13 +19,31 @@ import {
   filterItemsForUser,
 } from '../middleware/rbac.js';
 
+import taskCommentRoutes from './taskCommentRoutes.js';
+import taskAttachmentRoutes from './taskAttachmentRoutes.js';
+
 const router = Router();
 
 const ALLOWED_PRIORITIES = ['Low', 'Medium', 'High'];
 const ALLOWED_STATUSES = ['Todo', 'In Progress', 'Completed'];
 
+const STATUS_CANONICAL = new Map([
+  ['todo', 'Todo'],
+  ['in progress', 'In Progress'],
+  ['in_progress', 'In Progress'],
+  ['completed', 'Completed'],
+  ['done', 'Completed'],
+]);
+
+function normalizeStatusValue(v) {
+  const key = String(v ?? '').trim().toLowerCase();
+  return STATUS_CANONICAL.get(key) || null;
+}
+
 const isValidProgress = (v) =>
-  v === undefined || v === null || (Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 100);
+  v === undefined ||
+  v === null ||
+  (Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 100);
 
 const createCheck = validate(
   {
@@ -38,7 +56,7 @@ const createCheck = validate(
     dueDate: date,
     progressPercent: isValidProgress,
     priority: (v) => ALLOWED_PRIORITIES.includes(v),
-    status: (v) => ALLOWED_STATUSES.includes(v),
+    status: (v) => Boolean(normalizeStatusValue(v)),
   },
   ['title']
 );
@@ -54,10 +72,19 @@ const patchCheck = validate(
     dueDate: date,
     progressPercent: isValidProgress,
     priority: (v) => ALLOWED_PRIORITIES.includes(v),
-    status: (v) => ALLOWED_STATUSES.includes(v),
+    status: (v) => Boolean(normalizeStatusValue(v)),
   },
   []
 );
+
+function requireNonEmptyPatchBody(req, _res, next) {
+  if (!req.body || typeof req.body !== 'object' || Object.keys(req.body).length === 0) {
+    const err = new Error('Patch payload cannot be empty.');
+    err.status = 400;
+    return next(err);
+  }
+  return next();
+}
 
 function setRequestQuery(req, value) {
   Object.defineProperty(req, 'query', {
@@ -154,10 +181,12 @@ function normalizeTaskQuery(req, res, next) {
 }
 
 function attachTaskActorMetadata(req, _res, next) {
-  if (req.user && req.body && typeof req.body === 'object') {
-    if (!req.body.userId) req.body.userId = req.user.id;
-    if (!req.body.userEmail) req.body.userEmail = req.user.email;
-    if (!req.body.createdBy) req.body.createdBy = req.user.id;
+  if (req.user) {
+    req.actor = {
+      userId: req.user.id,
+      userEmail: req.user.email,
+      createdBy: req.user.id,
+    };
   }
   return next();
 }
@@ -189,13 +218,13 @@ function validateDateRange(req, _res, next) {
 
 async function updateTaskStatus(req, res, next) {
   try {
-    const nextStatus = String(req.body?.status || '').trim();
-    if (!ALLOWED_STATUSES.includes(nextStatus)) {
+    const canonical = normalizeStatusValue(req.body?.status);
+    if (!canonical || !ALLOWED_STATUSES.includes(canonical)) {
       const err = new Error('Invalid task status.');
       err.status = 400;
       return next(err);
     }
-    req.body = { ...(req.body || {}), status: nextStatus };
+    req.body = { ...(req.body || {}), status: canonical };
     return await saveTask(req, res, next);
   } catch (err) {
     return next(err);
@@ -205,9 +234,11 @@ async function updateTaskStatus(req, res, next) {
 router.get('/', requireAuth, normalizeTaskQuery, listTasks);
 router.get('/timeline', requireAuth, normalizeTaskQuery, listTasks);
 router.get('/:id', requireAuth, validateTaskId, getTask);
-router.post('/', requireAuth, requireAdmin, attachTaskActorMetadata, validateDateRange, createCheck, saveTask);
-router.patch('/:id', requireAuth, requireAdmin, validateTaskId, validateDateRange, patchCheck, saveTask);
-router.patch('/:id/dates', requireAuth, requireAdmin, validateTaskId, validateDateRange, patchCheck, saveTask);
+router.use('/:id/comments', validateTaskId, taskCommentRoutes);
+router.use('/:id/attachments', validateTaskId, taskAttachmentRoutes);
+router.post('/', requireAuth, requireAdmin, validateDateRange, createCheck, attachTaskActorMetadata, saveTask);
+router.patch('/:id', requireAuth, requireAdmin, requireNonEmptyPatchBody, validateTaskId, validateDateRange, patchCheck, attachTaskActorMetadata, saveTask);
+router.patch('/:id/dates', requireAuth, requireAdmin, requireNonEmptyPatchBody, validateTaskId, validateDateRange, patchCheck, attachTaskActorMetadata, saveTask);
 router.patch('/:id/status', requireAuth, validateTaskId, updateTaskStatus);
 router.delete('/:id', requireAuth, requireAdmin, validateTaskId, deleteTask);
 

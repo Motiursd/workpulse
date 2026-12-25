@@ -29,9 +29,14 @@ const ALLOWED_STATUSES = [
   'Completed',
 ];
 
+function nonEmptyText(max) {
+  return (value) =>
+    typeof value === 'string' && value.trim().length > 0 && value.length <= max;
+}
+
 const createCheck = validate(
   {
-    name: text(150),
+    name: nonEmptyText(150),
     category: text(100),
     lead: text(120),
     description: text(2000),
@@ -44,7 +49,7 @@ const createCheck = validate(
 
 const patchCheck = validate(
   {
-    name: text(150),
+    name: nonEmptyText(150),
     category: text(100),
     lead: text(120),
     description: text(2000),
@@ -55,43 +60,40 @@ const patchCheck = validate(
   []
 );
 
-function setRequestQuery(req, value) {
-  Object.defineProperty(req, 'query', {
-    value,
-    writable: true,
-    configurable: true,
-    enumerable: true,
-  });
-}
-
 function normalizeProjectQuery(req, res, next) {
-  const page = Math.max(1, Number.parseInt(req.query?.page ?? '1', 10) || 1);
-  const limit = Math.min(100, Math.max(1, Number.parseInt(req.query?.limit ?? '20', 10) || 20));
+  const rawPage = Array.isArray(req.query?.page) ? req.query.page[0] : req.query?.page;
+  const rawLimit = Array.isArray(req.query?.limit) ? req.query.limit[0] : req.query?.limit;
+
+  const page = Math.max(1, Number.parseInt(rawPage ?? '1', 10) || 1);
+  const limit = Math.min(
+    100,
+    Math.max(1, Number.parseInt(rawLimit ?? '20', 10) || 20)
+  );
   const search = String(req.query?.search ?? '').trim().toLowerCase();
   const status = String(req.query?.status ?? '').trim().toLowerCase();
   const category = String(req.query?.category ?? '').trim().toLowerCase();
   const lead = String(req.query?.lead ?? '').trim().toLowerCase();
 
-  setRequestQuery(req, {
-    ...req.query,
-    page: String(page),
-    limit: String(limit),
-  });
-
+  // req.query mutate করা হবে না, যাতে listQuery.js strict 400 validation করতে পারে।
   req.listOptions = { page, limit, search, status, category, lead };
 
   const originalJson = res.json.bind(res);
   res.json = (body) => {
-    if (res.statusCode >= 400) {
+    if (res.statusCode >= 400 || !body || typeof body !== 'object') {
+      return originalJson(body);
+    }
+
+    // sendList-এর pagination/sorting রেসপন্স অক্ষত রাখো।
+    if (Object.prototype.hasOwnProperty.call(body, 'pagination')) {
       return originalJson(body);
     }
 
     const extractList = () => {
       if (Array.isArray(body)) return { list: body, key: 'data', wrapper: null };
-      if (body && typeof body === 'object' && Array.isArray(body.data)) {
+      if (Array.isArray(body.data)) {
         return { list: body.data, key: 'data', wrapper: body };
       }
-      if (body && typeof body === 'object' && Array.isArray(body.projects)) {
+      if (Array.isArray(body.projects)) {
         return { list: body.projects, key: 'projects', wrapper: body };
       }
       return null;
@@ -103,7 +105,14 @@ function normalizeProjectQuery(req, res, next) {
     }
 
     const scoped = filterItemsForUser(extracted.list, req.user);
-    const { search: q, status: st, category: cat, lead: ld, page: p, limit: l } = req.listOptions;
+    const {
+      search: q,
+      status: st,
+      category: cat,
+      lead: ld,
+      page: p,
+      limit: l,
+    } = req.listOptions;
 
     const filtered = scoped.filter((item) => {
       if (st && String(item?.status || '').toLowerCase() !== st) return false;
@@ -169,9 +178,38 @@ function validateProjectId(req, _res, next) {
 
 router.get('/', requireAuth, normalizeProjectQuery, listProjects);
 router.get('/:id', requireAuth, validateProjectId, getProject);
-router.post('/', requireAuth, requireAdmin, attachActorMetadata, createCheck, saveProject);
-router.patch('/:id', requireAuth, requireAdmin, validateProjectId, patchCheck, saveProject);
-router.put('/:id', requireAuth, requireAdmin, validateProjectId, patchCheck, saveProject);
-router.delete('/:id', requireAuth, requireAdmin, validateProjectId, deleteProject);
+router.post(
+  '/',
+  requireAuth,
+  requireAdmin,
+  attachActorMetadata,
+  createCheck,
+  saveProject
+);
+router.patch(
+  '/:id',
+  requireAuth,
+  requireAdmin,
+  validateProjectId,
+  attachActorMetadata,
+  patchCheck,
+  saveProject
+);
+router.put(
+  '/:id',
+  requireAuth,
+  requireAdmin,
+  validateProjectId,
+  attachActorMetadata,
+  patchCheck,
+  saveProject
+);
+router.delete(
+  '/:id',
+  requireAuth,
+  requireAdmin,
+  validateProjectId,
+  deleteProject
+);
 
 export default router;

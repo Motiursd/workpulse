@@ -4,7 +4,7 @@ export function ok(res, message, data, status = 200) {
   return res.status(status).json({
     success: true,
     message,
-    data
+    data,
   });
 }
 
@@ -12,27 +12,37 @@ export function fail(res, status, message) {
   return res.status(status).json({
     success: false,
     message,
-    data: null
+    data: null,
   });
 }
 
-export const text = max => value =>
+export const text = (max) => (value) =>
   typeof value === 'string' && value.length <= max;
 
 export function date(value) {
-  if (value === '') return true;
-
-  if (
-    typeof value !== 'string' ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(value)
-  ) {
+  if (typeof value !== 'string') {
     return false;
   }
 
-  const parsed = new Date(value);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) {
+    return false;
+  }
 
-  return !Number.isNaN(parsed.getTime()) &&
-    parsed.toISOString().slice(0, 10) === value;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+
+  if (month < 1 || month > 12 || day < 1 || day > 31) {
+    return false;
+  }
+
+  const utcDate = new Date(Date.UTC(year, month - 1, day));
+  return (
+    utcDate.getUTCFullYear() === year &&
+    utcDate.getUTCMonth() === month - 1 &&
+    utcDate.getUTCDate() === day
+  );
 }
 
 export function validate(rules, required) {
@@ -62,9 +72,10 @@ export function validate(rules, required) {
       }
     }
 
-    const fields = req.method === 'PATCH'
-      ? required.filter(key => Object.hasOwn(body, key))
-      : required;
+    const fields =
+      req.method === 'PATCH'
+        ? required.filter((key) => Object.hasOwn(body, key))
+        : required;
 
     const result = validatePayload(body, fields);
 
@@ -77,7 +88,7 @@ export function validate(rules, required) {
 }
 
 export function jsonError(err, req, res, next) {
-  if (err.type === 'entity.parse.failed') {
+  if (err?.type === 'entity.parse.failed') {
     return fail(res, 400, 'Invalid JSON');
   }
 

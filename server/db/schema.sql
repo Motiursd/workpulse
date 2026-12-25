@@ -164,6 +164,7 @@ CREATE INDEX IF NOT EXISTS idx_activity_logs_workspace_time ON activity_logs(wor
 CREATE INDEX IF NOT EXISTS idx_activity_logs_actor ON activity_logs(actor_id);
 CREATE INDEX IF NOT EXISTS idx_password_reset_user ON password_reset_tokens(user_id);
 CREATE INDEX IF NOT EXISTS idx_email_verify_email ON email_verification_tokens(email);
+
 CREATE TABLE IF NOT EXISTS project_milestones (
   id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -179,6 +180,7 @@ CREATE TABLE IF NOT EXISTS project_milestones (
 
 CREATE INDEX IF NOT EXISTS idx_project_milestones_project ON project_milestones(project_id);
 CREATE INDEX IF NOT EXISTS idx_project_milestones_target ON project_milestones(project_id, target_date);
+
 CREATE TABLE IF NOT EXISTS sprints (
   id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -206,6 +208,7 @@ CREATE INDEX IF NOT EXISTS idx_sprints_project ON sprints(project_id);
 CREATE INDEX IF NOT EXISTS idx_sprints_status ON sprints(project_id, status);
 CREATE INDEX IF NOT EXISTS idx_sprint_tasks_sprint ON sprint_tasks(sprint_id);
 CREATE INDEX IF NOT EXISTS idx_sprint_tasks_task ON sprint_tasks(task_id);
+
 CREATE TABLE IF NOT EXISTS backlog_items (
   id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -224,6 +227,7 @@ CREATE TABLE IF NOT EXISTS backlog_items (
 CREATE INDEX IF NOT EXISTS idx_backlog_items_project ON backlog_items(project_id);
 CREATE INDEX IF NOT EXISTS idx_backlog_items_rank ON backlog_items(project_id, rank_order);
 CREATE INDEX IF NOT EXISTS idx_backlog_items_bucket ON backlog_items(project_id, bucket);
+
 CREATE TABLE IF NOT EXISTS recurring_task_rules (
   id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -242,6 +246,7 @@ CREATE TABLE IF NOT EXISTS recurring_task_rules (
 
 CREATE INDEX IF NOT EXISTS idx_recurring_rules_project ON recurring_task_rules(project_id);
 CREATE INDEX IF NOT EXISTS idx_recurring_rules_next_run ON recurring_task_rules(is_active, next_run_at);
+
 CREATE TABLE IF NOT EXISTS project_templates (
   id TEXT PRIMARY KEY,
   workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE,
@@ -258,6 +263,7 @@ CREATE TABLE IF NOT EXISTS project_templates (
 
 CREATE INDEX IF NOT EXISTS idx_project_templates_workspace ON project_templates(workspace_id);
 CREATE INDEX IF NOT EXISTS idx_project_templates_category ON project_templates(category);
+
 CREATE TABLE IF NOT EXISTS chat_channels (
   id VARCHAR(64) PRIMARY KEY,
   workspace_id VARCHAR(64),
@@ -291,6 +297,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 
 CREATE INDEX IF NOT EXISTS idx_chat_messages_channel_time
   ON chat_messages (channel_id, created_at);
+
 CREATE TABLE IF NOT EXISTS direct_threads (
   id VARCHAR(64) PRIMARY KEY,
   workspace_id VARCHAR(64),
@@ -315,6 +322,7 @@ CREATE TABLE IF NOT EXISTS direct_messages (
 
 CREATE INDEX IF NOT EXISTS idx_direct_messages_thread_time
   ON direct_messages (thread_id, created_at);
+
 CREATE TABLE IF NOT EXISTS group_conversations (
   id VARCHAR(64) PRIMARY KEY,
   workspace_id VARCHAR(64),
@@ -349,6 +357,7 @@ CREATE TABLE IF NOT EXISTS group_messages (
 
 CREATE INDEX IF NOT EXISTS idx_group_messages_group_time
   ON group_messages (group_id, created_at);
+
 CREATE TABLE IF NOT EXISTS mention_notifications (
   id VARCHAR(64) PRIMARY KEY,
   workspace_id VARCHAR(64),
@@ -366,6 +375,7 @@ CREATE TABLE IF NOT EXISTS mention_notifications (
 
 CREATE INDEX IF NOT EXISTS idx_mention_user_read
   ON mention_notifications (mentioned_user_id, is_read, created_at);
+
 CREATE TABLE IF NOT EXISTS activity_events (
   id VARCHAR(64) PRIMARY KEY,
   workspace_id VARCHAR(64),
@@ -384,6 +394,7 @@ CREATE INDEX IF NOT EXISTS idx_activity_workspace_time
 
 CREATE INDEX IF NOT EXISTS idx_activity_project_time
   ON activity_events (project_id, created_at);
+
 CREATE TABLE IF NOT EXISTS collaborative_documents (
   id VARCHAR(64) PRIMARY KEY,
   workspace_id VARCHAR(64),
@@ -416,6 +427,7 @@ CREATE TABLE IF NOT EXISTS document_presence (
   PRIMARY KEY (document_id, user_id),
   FOREIGN KEY (document_id) REFERENCES collaborative_documents(id) ON DELETE CASCADE
 );
+
 CREATE TABLE IF NOT EXISTS shared_files (
   id VARCHAR(64) PRIMARY KEY,
   workspace_id VARCHAR(64),
@@ -434,6 +446,7 @@ CREATE TABLE IF NOT EXISTS shared_files (
 
 CREATE INDEX IF NOT EXISTS idx_shared_files_project_time
   ON shared_files (project_id, created_at);
+
 CREATE TABLE IF NOT EXISTS scheduled_meetings (
   id VARCHAR(64) PRIMARY KEY,
   workspace_id VARCHAR(64),
@@ -461,6 +474,7 @@ CREATE TABLE IF NOT EXISTS meeting_attendees (
 
 CREATE INDEX IF NOT EXISTS idx_meetings_project_start
   ON scheduled_meetings (project_id, starts_at);
+
 CREATE TABLE IF NOT EXISTS workload_allocations (
   id VARCHAR(64) PRIMARY KEY,
   workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
@@ -478,6 +492,7 @@ CREATE TABLE IF NOT EXISTS workload_allocations (
 
 CREATE INDEX IF NOT EXISTS idx_workload_user_week
   ON workload_allocations (user_id, week_start);
+
 CREATE TABLE IF NOT EXISTS team_capacity_plans (
   id VARCHAR(64) PRIMARY KEY,
   workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
@@ -504,6 +519,7 @@ CREATE TABLE IF NOT EXISTS capacity_plan_members (
 
 CREATE INDEX IF NOT EXISTS idx_capacity_plans_project_dates
   ON team_capacity_plans (project_id, start_date, end_date);
+
 CREATE TABLE IF NOT EXISTS member_skills (
   id VARCHAR(64) PRIMARY KEY,
   workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
@@ -530,6 +546,7 @@ CREATE TABLE IF NOT EXISTS task_skill_assignments (
 
 CREATE INDEX IF NOT EXISTS idx_member_skills_lookup
   ON member_skills (workspace_id, skill_name, proficiency_level);
+
 CREATE TABLE IF NOT EXISTS employee_availability (
   id VARCHAR(64) PRIMARY KEY,
   workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
@@ -544,6 +561,7 @@ CREATE TABLE IF NOT EXISTS employee_availability (
 
 CREATE INDEX IF NOT EXISTS idx_availability_user_dates
   ON employee_availability (user_id, start_date, end_date);
+
 CREATE TABLE IF NOT EXISTS team_performance_snapshots (
   id VARCHAR(64) PRIMARY KEY,
   workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
@@ -559,6 +577,7 @@ CREATE TABLE IF NOT EXISTS team_performance_snapshots (
 
 CREATE INDEX IF NOT EXISTS idx_perf_workspace_period
   ON team_performance_snapshots (workspace_id, period_label);
+
 CREATE TABLE IF NOT EXISTS custom_roles (
   id VARCHAR(64) PRIMARY KEY,
   workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
@@ -585,6 +604,7 @@ CREATE TABLE IF NOT EXISTS custom_role_assignments (
 
 CREATE INDEX IF NOT EXISTS idx_custom_roles_workspace
   ON custom_roles (workspace_id, role_key);
+
 CREATE TABLE IF NOT EXISTS ai_project_plans (
   id VARCHAR(64) PRIMARY KEY,
   workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
@@ -611,6 +631,7 @@ CREATE TABLE IF NOT EXISTS ai_task_assignments (
 
 CREATE INDEX IF NOT EXISTS idx_ai_plans_workspace
   ON ai_project_plans (workspace_id, created_at);
+
 CREATE TABLE IF NOT EXISTS ai_deadline_risks (
   id VARCHAR(64) PRIMARY KEY,
   workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
@@ -633,6 +654,7 @@ CREATE TABLE IF NOT EXISTS ai_project_summaries (
   created_by VARCHAR(64) NOT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
 CREATE TABLE IF NOT EXISTS ai_meeting_notes (
   id VARCHAR(64) PRIMARY KEY,
   workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
@@ -653,6 +675,7 @@ CREATE TABLE IF NOT EXISTS ai_workload_analyses (
   created_by VARCHAR(64) NOT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
 CREATE TABLE IF NOT EXISTS ai_productivity_recommendations (
   id VARCHAR(64) PRIMARY KEY,
   workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
@@ -673,6 +696,7 @@ CREATE TABLE IF NOT EXISTS ai_reports (
   created_by VARCHAR(64) NOT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
 CREATE TABLE IF NOT EXISTS workflow_rules (
   id VARCHAR(64) PRIMARY KEY,
   workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
@@ -696,6 +720,7 @@ CREATE TABLE IF NOT EXISTS workflow_assignment_rules (
   updated_by VARCHAR(64) NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
 CREATE TABLE IF NOT EXISTS workflow_status_transitions (
   id VARCHAR(64) PRIMARY KEY,
   workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',
@@ -718,6 +743,7 @@ CREATE TABLE IF NOT EXISTS workflow_deadline_reminders (
   scheduled_for TIMESTAMPTZ NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
 CREATE TABLE IF NOT EXISTS workflow_approvals (
   id VARCHAR(64) PRIMARY KEY,
   workspace_id VARCHAR(64) NOT NULL DEFAULT 'default',

@@ -12,9 +12,13 @@ const DEFAULT_ROLE_PERMISSIONS = [
   { role: 'admin', key: 'audit:read', desc: 'View activity and audit logs' },
   { role: 'admin', key: 'project:write', desc: 'Create and edit projects' },
   { role: 'admin', key: 'task:write', desc: 'Create, assign, and update tasks' },
+  { role: 'admin', key: 'calendar:write', desc: 'Create and manage workspace calendar events' },
+  { role: 'admin', key: 'ai:use', desc: 'Run AI assist, planning, and risk analysis' },
   { role: 'member', key: 'project:read', desc: 'View assigned workspace projects' },
   { role: 'member', key: 'task:write', desc: 'Create and update assigned tasks' },
   { role: 'member', key: 'comment:write', desc: 'Post comments and attachments on tasks' },
+  { role: 'member', key: 'notification:read', desc: 'Read and manage personal notifications' },
+  { role: 'member', key: 'ai:use', desc: 'Run AI task and summary assistance' },
 ];
 
 let schemaEnsuredPromise = null;
@@ -24,6 +28,14 @@ async function ensureLegacyColumnsForIndexes() {
     {
       table: 'employee_availability',
       columnSql: 'ALTER TABLE employee_availability ADD COLUMN IF NOT EXISTS user_id VARCHAR(64)',
+    },
+    {
+      table: 'projects',
+      columnSql: 'ALTER TABLE projects ADD COLUMN IF NOT EXISTS workspace_id TEXT',
+    },
+    {
+      table: 'tasks',
+      columnSql: 'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS due_date TIMESTAMPTZ',
     },
   ];
 
@@ -102,8 +114,14 @@ function splitSqlStatements(sql) {
 
 export async function applySchemaSql() {
   const schemaPath = path.join(__dirname, 'schema.sql');
-  const sql = fs.readFileSync(schemaPath, 'utf8');
+  if (!fs.existsSync(schemaPath)) {
+    if (process.env.NODE_ENV !== 'test') {
+      console.warn('[applySchemaSql] schema.sql not found, skipping file apply:', schemaPath);
+    }
+    return false;
+  }
 
+  const sql = fs.readFileSync(schemaPath, 'utf8');
   await ensureLegacyColumnsForIndexes();
 
   try {
@@ -129,9 +147,18 @@ export async function applySchemaSql() {
       }
     }
   }
+
+  return true;
 }
 
 export async function seedRolesAndPermissions() {
+  const tableExists = await query(
+    `SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'roles_permissions'`
+  );
+  if (!tableExists.rows?.length) {
+    return false;
+  }
+
   for (const item of DEFAULT_ROLE_PERMISSIONS) {
     const id = `perm-${item.role}-${item.key.replace(/[^a-z0-9]+/gi, '-')}`;
     await query(
@@ -141,6 +168,7 @@ export async function seedRolesAndPermissions() {
       [id, item.role, item.key, item.desc]
     );
   }
+  return true;
 }
 
 export async function ensureDatabaseStructure() {

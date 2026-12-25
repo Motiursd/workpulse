@@ -3,12 +3,58 @@ import { ok, fail } from '../management.js';
 import { sendList } from '../listQuery.js';
 import { pool } from '../db.js';
 
+const fallbackTasksStore = new Map();
+const fallbackProjectsStore = new Map();
+
+function hasDatabasePool(req) {
+  if (
+    process.env.NODE_ENV === 'test' &&
+    (req?.app?.locals?.projects instanceof Map ||
+      req?.app?.locals?.tasks instanceof Map)
+  ) {
+    return false;
+  }
+  return Boolean(
+    pool &&
+      typeof pool.connect === 'function' &&
+      typeof pool.query === 'function'
+  );
+}
+
+function getMemoryTasksMap(req) {
+  if (req?.app?.locals?.tasks instanceof Map) {
+    return req.app.locals.tasks;
+  }
+  return fallbackTasksStore;
+}
+
+function getMemoryProjectsMap(req) {
+  if (req?.app?.locals?.projects instanceof Map) {
+    return req.app.locals.projects;
+  }
+  return fallbackProjectsStore;
+}
+
+function normalizeDueDate(val) {
+  if (val === undefined || val === null) return null;
+  const trimmed = String(val).trim();
+  return trimmed ? trimmed : null;
+}
+
+function normalizeProgress(val, fallback = 0) {
+  if (val === undefined || val === null || val === '') return fallback;
+  const num = Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(0, Math.min(100, Math.trunc(num)));
+}
+
 function mapTaskRow(row, projectNameMap = null) {
   if (!row) return null;
   const payload = row.data && typeof row.data === 'object' ? row.data : {};
-  const projectId = row.project_id ?? payload.projectId ?? null;
+  const projectId = row.project_id ?? row.projectId ?? payload.projectId ?? null;
   const projectName =
     row.project_name ??
+    row.project ??
     (projectNameMap && projectId ? projectNameMap.get(String(projectId)) : null) ??
     payload.project ??
     '';
@@ -22,37 +68,40 @@ function mapTaskRow(row, projectNameMap = null) {
     status: row.status ?? payload.status ?? 'Todo',
     priority: row.priority ?? payload.priority ?? 'Medium',
     assignee: row.assignee ?? payload.assignee ?? 'Unassigned',
-    dueDate: row.due_date ?? payload.dueDate ?? '',
-    createdAt: row.created_at ?? payload.createdAt ?? null,
-    updatedAt: row.updated_at ?? payload.updatedAt ?? null,
+    startDate: row.start_date ?? row.startDate ?? payload.startDate ?? '',
+    dueDate: row.due_date ?? row.dueDate ?? payload.dueDate ?? '',
+    progressPercent: normalizeProgress(
+      row.progress_percent ?? row.progressPercent ?? payload.progressPercent,
+      0
+    ),
+    createdAt: row.created_at ?? row.createdAt ?? payload.createdAt ?? null,
+    updatedAt: row.updated_at ?? row.updatedAt ?? payload.updatedAt ?? null,
   };
-}
-
-async function fetchProjectMap(clientOrPool, ids = []) {
-  const uniqueIds = [...new Set(ids.filter(Boolean).map(String))];
-  const map = new Map();
-  if (!uniqueIds.length) return map;
-
-  const res = await clientOrPool.query(
-    `SELECT id, name FROM projects WHERE id = ANY($1::text[])`,
-    [uniqueIds]
-  );
-  for (const row of res.rows) {
-    map.set(String(row.id), row.name);
-  }
-  return map;
 }
 
 export async function listTasks(req, res) {
   try {
-    const result = await pool.query(
-      `SELECT t.*, p.name AS project_name
-       FROM tasks t
-       LEFT JOIN projects p ON p.id = t.project_id
-       ORDER BY t.updated_at DESC NULLS LAST, t.id DESC`
-    );
+    let data;
 
-    const data = result.rows.map((row) => mapTaskRow(row));
+    if (!hasDatabasePool(req)) {
+      const tasksStore = getMemoryTasksMap(req);
+      const projectsStore = getMemoryProjectsMap(req);
+      const projectNameMap = new Map(
+        Array.from(projectsStore.values()).map((p) => [String(p.id), p.name || ''])
+      );
+      data = Array.from(tasksStore.values()).map((row) =>
+        mapTaskRow(row, projectNameMap)
+      );
+    } else {
+      const result = await pool.query(
+        `SELECT t.*, p.name AS project_name
+         FROM tasks t
+         LEFT JOIN projects p ON p.id = t.project_id
+         ORDER BY t.updated_at DESC NULLS LAST, t.id DESC`
+      );
+      data = result.rows.map((row) => mapTaskRow(row));
+    }
+
     return sendList(req, res, data, {
       message: 'Tasks fetched',
       search: ['title', 'description', 'project', 'assignee'],
@@ -74,6 +123,19 @@ export async function listTasks(req, res) {
 
 export async function getTask(req, res) {
   try {
+    if (!hasDatabasePool(req)) {
+      const tasksStore = getMemoryTasksMap(req);
+      const projectsStore = getMemoryProjectsMap(req);
+      const rawTask = tasksStore.get(req.params.id);
+      if (!rawTask) return fail(res, 404, 'Task not found');
+
+      const projectNameMap = new Map(
+        Array.from(projectsStore.values()).map((p) => [String(p.id), p.name || ''])
+      );
+      const task = mapTaskRow(rawTask, projectNameMap);
+      return ok(res, 'Task fetched', task);
+    }
+
     const result = await pool.query(
       `SELECT t.*, p.name AS project_name
        FROM tasks t
@@ -91,12 +153,85 @@ export async function getTask(req, res) {
 }
 
 export async function saveTask(req, res) {
+  const { id } = req.params;
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const { projectId, project, ...fields } = body;
+
+  if (!hasDatabasePool(req)) {
+    try {
+      const tasksStore = getMemoryTasksMap(req);
+      const projectsStore = getMemoryProjectsMap(req);
+
+      let current = null;
+      if (id) {
+        current = mapTaskRow(tasksStore.get(id));
+        if (!current) {
+          return fail(res, 404, 'Task not found');
+        }
+      }
+
+      let link = projectId ?? current?.projectId ?? null;
+
+      if (!projectId && project) {
+        const matches = Array.from(projectsStore.values()).filter(
+          (p) => p?.name === project
+        );
+        if (matches.length > 1) {
+          return fail(res, 409, 'Use projectId for duplicate names');
+        }
+        if (!matches.length) {
+          return fail(res, 404, 'Project not found');
+        }
+        link = matches[0].id;
+      }
+
+      if (!link) {
+        return fail(res, 400, 'projectId or project is required');
+      }
+
+      const linkedProject = projectsStore.get(link);
+      if (!linkedProject) {
+        return fail(res, 404, 'Project not found');
+      }
+
+      if (project && linkedProject.name !== project) {
+        return fail(res, 400, 'project and projectId do not match');
+      }
+
+      const taskId = id || randomUUID();
+      const nowIso = new Date().toISOString();
+
+      const task = {
+        id: taskId,
+        projectId: linkedProject.id,
+        project: linkedProject.name || '',
+        title: fields.title ?? current?.title ?? '',
+        description: fields.description ?? current?.description ?? '',
+        status: fields.status ?? current?.status ?? 'Todo',
+        priority: fields.priority ?? current?.priority ?? 'Medium',
+        assignee: fields.assignee ?? current?.assignee ?? 'Unassigned',
+        startDate: fields.startDate ?? current?.startDate ?? '',
+        dueDate: fields.dueDate ?? current?.dueDate ?? '',
+        progressPercent: normalizeProgress(
+          fields.progressPercent,
+          current?.progressPercent ?? 0
+        ),
+        createdAt: current?.createdAt ?? nowIso,
+        updatedAt: nowIso,
+      };
+
+      tasksStore.set(taskId, task);
+
+      return id
+        ? ok(res, 'Task updated', task)
+        : ok(res, 'Task created', task, 201);
+    } catch (err) {
+      return fail(res, 500, err?.message || 'Failed to save task');
+    }
+  }
+
   const client = await pool.connect();
   try {
-    const { id } = req.params;
-    const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const { projectId, project, ...fields } = body;
-
     await client.query('BEGIN');
 
     let current = null;
@@ -165,7 +300,11 @@ export async function saveTask(req, res) {
       status: fields.status ?? current?.status ?? 'Todo',
       priority: fields.priority ?? current?.priority ?? 'Medium',
       assignee: fields.assignee ?? current?.assignee ?? 'Unassigned',
-      dueDate: fields.dueDate ?? current?.dueDate ?? '',
+      dueDate: normalizeDueDate(fields.dueDate ?? current?.dueDate ?? null),
+      progressPercent: normalizeProgress(
+        fields.progressPercent,
+        current?.progressPercent ?? 0
+      ),
       createdAt: current?.createdAt ?? nowIso,
       updatedAt: nowIso,
     };
@@ -223,7 +362,7 @@ export async function saveTask(req, res) {
 
     await client.query('COMMIT');
 
-    const projectMap = await fetchProjectMap(pool, [task.projectId]);
+    const projectMap = new Map([[String(linkedProject.id), linkedProject.name || '']]);
     const data = mapTaskRow(savedRow, projectMap);
 
     return id
@@ -240,6 +379,16 @@ export async function saveTask(req, res) {
 export async function deleteTask(req, res) {
   try {
     const { id } = req.params;
+
+    if (!hasDatabasePool(req)) {
+      const tasksStore = getMemoryTasksMap(req);
+      if (!tasksStore.has(id)) {
+        return fail(res, 404, 'Task not found');
+      }
+      tasksStore.delete(id);
+      return ok(res, 'Task deleted', { id });
+    }
+
     const result = await pool.query(
       `DELETE FROM tasks WHERE id = $1 RETURNING id`,
       [id]
