@@ -429,7 +429,11 @@ export function createApp(clientUrl, options = {}) {
         : '';
       if (!token) {
         const hasAuthHeader = Boolean(String(authHeader).trim());
-        if (!hasAuthHeader && isTestRuntime()) {
+        if (
+          !hasAuthHeader &&
+          isTestRuntime() &&
+          req.headers['x-test-no-auth'] !== '1'
+        ) {
           req.user = {
             id: 'test-admin',
             name: 'Test Admin',
@@ -506,7 +510,7 @@ export function createApp(clientUrl, options = {}) {
   }
 
   function requireAuth(req, res, next) {
-    if (!req.user && isTestRuntime()) {
+    if (!req.user && isTestRuntime() && req.headers['x-test-no-auth'] !== '1') {
       req.user = {
         id: 'test-admin',
         name: 'Test Admin',

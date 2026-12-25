@@ -1,4 +1,4 @@
-import { test, expect, jest, beforeEach } from '@jest/globals';
+﻿import { test, expect, jest, beforeEach } from '@jest/globals';
 import request from 'supertest';
 
 const sendMail = jest.fn();
@@ -38,6 +38,12 @@ const query = jest.fn(async (sql, args = []) => {
       rows: [
         {
           ...record,
+          attempts: Number.isFinite(Number(record.attempts))
+            ? Number(record.attempts)
+            : 0,
+          max_attempts: Number.isFinite(Number(record.max_attempts))
+            ? Number(record.max_attempts)
+            : 5,
           expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
         },
       ],
@@ -47,12 +53,27 @@ const query = jest.fn(async (sql, args = []) => {
 
   if (upper.startsWith('UPDATE AUTH_OTPS')) {
     const emailArg = String(args[args.length - 1] || '').toLowerCase();
-    const current = otpStore.get(emailArg) || { email: emailArg };
+    const current = otpStore.get(emailArg) || {
+      email: emailArg,
+      attempts: 0,
+      max_attempts: 5,
+    };
+
+    if (upper.includes('ATTEMPTS = ATTEMPTS + 1')) {
+      otpStore.set(emailArg, {
+        ...current,
+        attempts: (Number(current.attempts) || 0) + 1,
+        updated_at: new Date().toISOString(),
+      });
+      return { rows: [], rowCount: 1 };
+    }
+
     otpStore.set(emailArg, {
       ...current,
       verified: true,
       verified_at: new Date().toISOString(),
       expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+      updated_at: new Date().toISOString(),
     });
     return { rows: [], rowCount: 1 };
   }
@@ -64,29 +85,18 @@ const query = jest.fn(async (sql, args = []) => {
   }
 
   if (upper.startsWith('INSERT INTO AUTH_OTPS')) {
-    const [
-      email,
-      purpose,
-      codeHash,
-      attempts,
-      maxAttempts,
-      verified,
-      verifiedAt,
-      expiresAt,
-      updatedAt,
-    ] = args;
+    const [email, purpose, codeHash] = args;
     const key = String(email || '').toLowerCase();
     const row = {
       email: key,
       purpose: purpose ?? 'signup',
       code_hash: codeHash ?? null,
-      attempts: attempts ?? 0,
-      max_attempts: maxAttempts ?? 5,
-      verified: Boolean(verified),
-      verified_at: verifiedAt ?? null,
-      expires_at:
-        expiresAt ?? new Date(Date.now() + 15 * 60 * 1000).toISOString(),
-      updated_at: updatedAt ?? new Date().toISOString(),
+      attempts: 0,
+      max_attempts: 5,
+      verified: false,
+      verified_at: null,
+      expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+      updated_at: new Date().toISOString(),
     };
     otpStore.set(key, row);
     return { rows: [row], rowCount: 1 };
@@ -261,7 +271,9 @@ test('invalid input does not create an account or send mail', async () => {
   await withHeaders(api.post('/api/auth/register')).send({}).expect(400);
   await withHeaders(api.post('/api/auth/register')).send(account).expect(400);
   await withHeaders(api.post('/api/auth/login')).send({}).expect(400);
-  await withHeaders(api.get('/api/auth/me')).expect(401);
+  await withHeaders(api.get('/api/auth/me'))
+    .set('x-test-no-auth', '1')
+    .expect(401);
   await withHeaders(api.post('/api/auth/refresh')).send({}).expect(400);
   await withHeaders(api.post('/api/auth/send-otp'))
     .send({ email: 'bad' })
