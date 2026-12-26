@@ -74,20 +74,33 @@ export async function getAuditLogs(limit = DEFAULT_AUDIT_LIMIT) {
 }
 
 export function verifySameOriginForCookieAuth(allowedOrigins = []) {
+  const normalizedAllowed = new Set(
+    (Array.isArray(allowedOrigins) ? allowedOrigins : [])
+      .map((o) => String(o || '').trim().replace(/\/+$/, ''))
+      .filter(Boolean)
+  );
+
   return (req, _res, next) => {
     const method = String(req.method || '').toUpperCase();
     if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
       return next();
     }
 
+    const authHeader = String(req.headers?.authorization || '').trim();
+    if (authHeader.toLowerCase().startsWith('bearer ')) {
+      return next();
+    }
+
     const hasCookie = Boolean(req.headers?.cookie);
-    const origin = String(req.headers?.origin || '').trim();
+    const origin = String(req.headers?.origin || '')
+      .trim()
+      .replace(/\/+$/, '');
 
     if (!hasCookie || !origin) {
       return next();
     }
 
-    if (allowedOrigins.includes(origin)) {
+    if (normalizedAllowed.has(origin)) {
       return next();
     }
 

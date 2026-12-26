@@ -27,6 +27,50 @@ const RAW_API_URL = String(
   viteEnv.VITE_API_URL || viteEnv.VITE_API_BASE_URL || ""
 ).trim();
 
+const ROLE_PERMISSIONS = {
+  owner: new Set([
+    "projects:read",
+    "projects:write",
+    "projects:delete",
+    "tasks:read",
+    "tasks:write",
+    "tasks:delete",
+    "team:read",
+    "team:manage",
+    "audit:read",
+  ]),
+  admin: new Set([
+    "projects:read",
+    "projects:write",
+    "projects:delete",
+    "tasks:read",
+    "tasks:write",
+    "tasks:delete",
+    "team:read",
+    "team:manage",
+    "audit:read",
+  ]),
+  lead: new Set([
+    "projects:read",
+    "projects:write",
+    "tasks:read",
+    "tasks:write",
+    "tasks:delete",
+    "team:read",
+  ]),
+  member: new Set([
+    "projects:read",
+    "tasks:read",
+    "tasks:write",
+    "team:read",
+  ]),
+  viewer: new Set([
+    "projects:read",
+    "tasks:read",
+    "team:read",
+  ]),
+};
+
 function sanitizeUrl(raw) {
   if (!raw) return "";
   const cleaned = String(raw)
@@ -69,27 +113,59 @@ function resolveApiBase() {
 }
 
 const API_BASE = resolveApiBase();
-const ADMIN_EMAIL = "motiur0883@gmail.com";
 const HEARTBEAT_INTERVAL_MS = 40 * 1000;
 
-function checkIsAdmin(user) {
-  const role = String(user?.role || "").trim().toLowerCase();
-  const email = String(user?.email || "").trim().toLowerCase();
-  return role === "admin" || email === ADMIN_EMAIL;
+function normalizeRole(role) {
+  return String(role || "member").trim().toLowerCase();
 }
 
-function buildAuthHeaders(currentUser, includeJson = false) {
+function resolveEffectiveRole(user, workspaceRole = null) {
+  return normalizeRole(
+    workspaceRole ||
+      user?.workspaceRole ||
+      user?.workspace_role ||
+      user?.role ||
+      "member"
+  );
+}
+
+function hasPermission(user, permission, workspaceRole = null) {
+  if (!user) return false;
+
+  const backendPerms = Array.isArray(user.permissions)
+    ? user.permissions
+    : Array.isArray(user.workspacePermissions)
+      ? user.workspacePermissions
+      : null;
+
+  if (backendPerms) {
+    return backendPerms.includes(permission);
+  }
+
+  const role = resolveEffectiveRole(user, workspaceRole);
+  return ROLE_PERMISSIONS[role]?.has(permission) ?? false;
+}
+
+function checkIsAdmin(user, workspaceRole = null) {
+  const role = resolveEffectiveRole(user, workspaceRole);
+  return role === "admin" || role === "owner";
+}
+
+function buildAuthHeaders(currentUser, includeJson = false, workspaceId = "") {
   const headers = {};
   if (includeJson) {
     headers["Content-Type"] = "application/json";
   }
   const email = String(currentUser?.email || "").trim().toLowerCase();
-  const role = String(currentUser?.role || "member").trim().toLowerCase();
+  const role = resolveEffectiveRole(currentUser);
   if (email) {
     headers["x-user-email"] = email;
   }
   if (role) {
     headers["x-user-role"] = role;
+  }
+  if (workspaceId) {
+    headers["x-workspace-id"] = workspaceId;
   }
   return headers;
 }
@@ -122,7 +198,21 @@ export function AppProvider({ children }) {
   const auth = useAuth();
   const toast = useToast();
   const user = auth?.user;
-  const isAdmin = checkIsAdmin(user);
+  const activeWorkspaceId = String(
+    auth?.activeWorkspaceId ||
+      user?.workspaceId ||
+      user?.workspace_id ||
+      ""
+  ).trim();
+  const activeWorkspaceRole = resolveEffectiveRole(
+    user,
+    auth?.workspaceRole || auth?.activeWorkspaceRole || null
+  );
+
+  const isAdmin = checkIsAdmin(user, activeWorkspaceRole);
+  const canDeleteProject = hasPermission(user, "projects:delete", activeWorkspaceRole);
+  const canDeleteTask = hasPermission(user, "tasks:delete", activeWorkspaceRole);
+  const canManageTeam = hasPermission(user, "team:manage", activeWorkspaceRole);
 
   const [projects, setProjects] = useState([]);
   const [tasks, setTasks] = useState([]);
@@ -139,7 +229,7 @@ export function AppProvider({ children }) {
     async (path, options = {}) => {
       const includeJson = options.body !== undefined;
       const mergedHeaders = {
-        ...buildAuthHeaders(user, includeJson),
+        ...buildAuthHeaders(user, includeJson, activeWorkspaceId),
         ...(options.headers || {}),
       };
 
@@ -157,14 +247,16 @@ export function AppProvider({ children }) {
       const text = await res.text();
       const data = text ? JSON.parse(text) : null;
       if (!res.ok) {
-        const err = new Error(getErrorMessage(data, `Request failed (${res.status})`));
+        const err = new Error(
+          getErrorMessage(data, `Request failed (${res.status})`)
+        );
         err.status = res.status;
         err.data = data;
         throw err;
       }
       return data;
     },
-    [user]
+    [user, activeWorkspaceId]
   );
 
   const pushActivity = useCallback((entry) => {
@@ -186,7 +278,7 @@ export function AppProvider({ children }) {
     const payload = extractEntity(snapshot) || snapshot || {};
     const list = Array.isArray(payload?.onlineUsers) ? payload.onlineUsers : [];
     const members = list.filter(
-      (u) => String(u?.role || "").trim().toLowerCase() !== "admin"
+      (u) => !checkIsAdmin(u)
     );
 
     setOnlineUsers(list);
@@ -220,7 +312,7 @@ export function AppProvider({ children }) {
           body: JSON.stringify({
             email,
             name: currentUser?.name || "",
-            role: currentUser?.role || "member",
+            role: resolveEffectiveRole(currentUser, activeWorkspaceRole),
           }),
         });
         if (data) applyOnlineSnapshot(data);
@@ -228,7 +320,7 @@ export function AppProvider({ children }) {
         // ignore heartbeat network error
       }
     },
-    [requestApi, applyOnlineSnapshot]
+    [requestApi, applyOnlineSnapshot, activeWorkspaceRole]
   );
 
   const refreshAll = useCallback(async () => {
@@ -330,7 +422,8 @@ export function AppProvider({ children }) {
     if (token) params.set("token", token);
     if (user?.email) params.set("email", String(user.email).trim().toLowerCase());
     if (user?.name) params.set("name", String(user.name).trim());
-    if (user?.role) params.set("role", String(user.role).trim());
+    if (activeWorkspaceRole) params.set("role", activeWorkspaceRole);
+    if (activeWorkspaceId) params.set("workspaceId", activeWorkspaceId);
 
     const queryString = params.toString();
     const streamUrl = `${API_BASE}/api/live/stream${
@@ -390,7 +483,8 @@ export function AppProvider({ children }) {
   }, [
     user?.email,
     user?.name,
-    user?.role,
+    activeWorkspaceRole,
+    activeWorkspaceId,
     refreshAll,
     refreshOnlineUsers,
     applyOnlineSnapshot,
@@ -490,12 +584,8 @@ export function AppProvider({ children }) {
 
   const deleteTask = useCallback(
     async (id) => {
-      const role = String(user?.role || "").trim().toLowerCase();
-      const email = String(user?.email || "").trim().toLowerCase();
-      const allowed = role === "admin" || email === ADMIN_EMAIL;
-
-      if (!allowed) {
-        throw new Error("Only Admin can delete tasks.");
+      if (!hasPermission(user, "tasks:delete", activeWorkspaceRole)) {
+        throw new Error("You do not have permission to delete tasks.");
       }
 
       await requestApi(`/api/tasks/${id}`, {
@@ -504,7 +594,7 @@ export function AppProvider({ children }) {
 
       setTasks((prev) => prev.filter((t) => t.id !== id));
     },
-    [requestApi, user]
+    [requestApi, user, activeWorkspaceRole]
   );
 
   const value = useMemo(
@@ -515,7 +605,14 @@ export function AppProvider({ children }) {
       onlineUsers,
       onlineCount,
       onlineMembersCount,
+      activeWorkspaceId,
+      activeWorkspaceRole,
       isAdmin,
+      canDeleteProject,
+      canDeleteTask,
+      canManageTeam,
+      hasPermission: (permission) =>
+        hasPermission(user, permission, activeWorkspaceRole),
       loading,
       error,
       refreshAll,
@@ -535,7 +632,13 @@ export function AppProvider({ children }) {
       onlineUsers,
       onlineCount,
       onlineMembersCount,
+      activeWorkspaceId,
+      activeWorkspaceRole,
       isAdmin,
+      canDeleteProject,
+      canDeleteTask,
+      canManageTeam,
+      user,
       loading,
       error,
       refreshAll,
