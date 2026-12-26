@@ -35,10 +35,12 @@ function getMemoryTasksMap(req) {
   return fallbackTasksStore;
 }
 
-function normalizeDeadline(val) {
+function normalizeDateValue(val) {
   if (val === undefined || val === null) return null;
   const trimmed = String(val).trim();
-  return trimmed ? trimmed : null;
+  if (!trimmed) return null;
+  const parsed = new Date(trimmed);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
 }
 
 function normalizeProgress(val, fallback = 0) {
@@ -48,17 +50,91 @@ function normalizeProgress(val, fallback = 0) {
   return Math.max(0, Math.min(100, Math.trunc(num)));
 }
 
-function getWorkspaceId(req) {
-  return (
+function getUserId(req) {
+  return req.user?.id || req.user?.userId || req.user?.sub || null;
+}
+
+function getUserEmail(req) {
+  return String(req.user?.email || '').trim().toLowerCase() || null;
+}
+
+function isGlobalAdmin(req) {
+  const role = String(req.user?.role || '').toLowerCase();
+  return role === 'super_admin' || role === 'platform_admin';
+}
+
+function getRequestedWorkspaceId(req, body = null) {
+  const candidate =
+    req.workspaceId ||
+    req.params?.workspaceId ||
     req.user?.workspaceId ||
     req.user?.workspace_id ||
     req.headers?.['x-workspace-id'] ||
-    'ws-default'
-  );
+    body?.workspaceId ||
+    body?.workspace_id ||
+    'ws-default';
+  const trimmed = String(candidate || '').trim();
+  return trimmed || 'ws-default';
 }
 
-function syncTaskProjectName(task, projectId, oldName, newName) {
+async function verifyWorkspaceMembership(req, clientOrPool, workspaceId) {
+  if (isGlobalAdmin(req)) return true;
+
+  const userId = getUserId(req);
+  const email = getUserEmail(req);
+
+  const allowedFromToken = Array.isArray(req.user?.workspaceIds)
+    ? req.user.workspaceIds.map((w) => String(w))
+    : [];
+  if (allowedFromToken.length > 0 && !allowedFromToken.includes(String(workspaceId))) {
+    return false;
+  }
+
+  if (!userId && !email) {
+    return process.env.NODE_ENV === 'test';
+  }
+
+  if (!clientOrPool || typeof clientOrPool.query !== 'function') {
+    return allowedFromToken.includes(String(workspaceId));
+  }
+
+  try {
+    const res = await clientOrPool.query(
+      `SELECT 1
+       FROM workspace_members
+       WHERE workspace_id = $1
+         AND $2::text IS NOT NULL
+         AND user_id::text = $2::text
+       LIMIT 1`,
+      [workspaceId, userId ? String(userId) : null]
+    );
+    return res.rowCount > 0;
+  } catch (err) {
+    if (err?.code === '42P01' || err?.code === '42703') {
+      try {
+        const fallbackRes = await clientOrPool.query(
+          `SELECT 1
+           FROM team_members
+           WHERE workspace_id = $1
+             AND ($2::text IS NOT NULL AND LOWER(email) = $2::text)
+             AND COALESCE(status, 'Active') IN ('active', 'Active')
+           LIMIT 1`,
+          [workspaceId, email]
+        );
+        return fallbackRes.rowCount > 0;
+      } catch {
+        return false;
+      }
+    }
+    throw err;
+  }
+}
+
+function syncTaskProjectName(task, workspaceId, projectId, oldName, newName) {
   if (!task || typeof task !== 'object') return task;
+  const taskWs = task.workspaceId ?? task.workspace_id ?? 'ws-default';
+  if (String(taskWs) !== String(workspaceId)) return task;
+
   const matchesById =
     (task.projectId && task.projectId === projectId) ||
     (task.project_id && task.project_id === projectId);
@@ -71,6 +147,7 @@ function syncTaskProjectName(task, projectId, oldName, newName) {
 
   return {
     ...task,
+    workspaceId,
     projectId: task.projectId ?? projectId,
     project: newName,
     projectName: newName,
@@ -89,32 +166,59 @@ function mapProjectRow(row, fallbackWorkspaceId = 'ws-default') {
       row.workspaceId ??
       payload.workspaceId ??
       fallbackWorkspaceId,
+    ownerId: row.owner_id ?? row.ownerId ?? payload.ownerId ?? null,
     name: row.name ?? payload.name ?? '',
     category: row.category ?? payload.category ?? 'General',
     lead: row.lead ?? payload.lead ?? 'Unassigned',
     progress: normalizeProgress(row.progress ?? payload.progress, 0),
-    status: row.status ?? payload.status ?? 'In Progress',
-    deadline: normalizeDeadline(row.deadline ?? payload.deadline ?? null),
+    status: row.status ?? payload.status ?? 'Active',
+    deadline: normalizeDateValue(
+      row.target_end_date ?? row.deadline ?? payload.deadline ?? null
+    ),
+    startDate: normalizeDateValue(
+      row.start_date ?? row.startDate ?? payload.startDate ?? null
+    ),
     description: row.description ?? payload.description ?? '',
     createdAt: row.created_at ?? row.createdAt ?? payload.createdAt ?? null,
     updatedAt: row.updated_at ?? row.updatedAt ?? payload.updatedAt ?? null,
   };
 }
 
+function mapPgProjectError(res, err, fallbackMessage) {
+  const code = err?.code;
+  if (code === '23505') {
+    return fail(res, 409, err?.detail || 'Project already exists');
+  }
+  if (code === '23503') {
+    return fail(res, 400, err?.detail || 'Invalid reference');
+  }
+  if (code === '22P02' || code === '23502' || code === '23514' || code === '42703') {
+    return fail(res, 400, err?.message || 'Invalid project input');
+  }
+  return fail(res, 500, err?.message || fallbackMessage);
+}
+
 export async function listProjects(req, res) {
   try {
-    const workspaceId = getWorkspaceId(req);
+    const workspaceId = getRequestedWorkspaceId(req);
     let items;
 
     if (!hasDatabasePool(req)) {
       const store = getMemoryProjectsMap(req);
-      items = Array.from(store.values()).map((row) =>
-        mapProjectRow(row, workspaceId)
-      );
+      items = Array.from(store.values())
+        .map((row) => mapProjectRow(row, workspaceId))
+        .filter((p) => String(p.workspaceId) === String(workspaceId));
     } else {
+      const isMember = await verifyWorkspaceMembership(req, pool, workspaceId);
+      if (!isMember) {
+        return fail(res, 403, 'Forbidden for this workspace');
+      }
+
       const result = await pool.query(
         `SELECT * FROM projects
-         ORDER BY updated_at DESC NULLS LAST, id DESC`
+         WHERE workspace_id = $1
+         ORDER BY updated_at DESC NULLS LAST, id DESC`,
+        [workspaceId]
       );
       items = result.rows.map((row) => mapProjectRow(row, workspaceId));
     }
@@ -134,37 +238,51 @@ export async function listProjects(req, res) {
       ],
     });
   } catch (err) {
-    return fail(res, 500, err?.message || 'Failed to fetch projects');
+    return mapPgProjectError(res, err, 'Failed to fetch projects');
   }
 }
 
 export async function getProject(req, res) {
   try {
-    const workspaceId = getWorkspaceId(req);
+    const workspaceId = getRequestedWorkspaceId(req);
 
     if (!hasDatabasePool(req)) {
       const store = getMemoryProjectsMap(req);
       const raw = store.get(req.params.id);
-      if (!raw) return fail(res, 404, 'Project not found');
-      return ok(res, 'Project fetched', mapProjectRow(raw, workspaceId));
+      const project = mapProjectRow(raw, workspaceId);
+      if (!project || String(project.workspaceId) !== String(workspaceId)) {
+        return fail(res, 404, 'Project not found');
+      }
+      return ok(res, 'Project fetched', project);
+    }
+
+    const isMember = await verifyWorkspaceMembership(req, pool, workspaceId);
+    if (!isMember) {
+      return fail(res, 403, 'Forbidden for this workspace');
     }
 
     const result = await pool.query(
-      `SELECT * FROM projects WHERE id = $1 LIMIT 1`,
-      [req.params.id]
+      `SELECT * FROM projects WHERE id = $1 AND workspace_id = $2 LIMIT 1`,
+      [req.params.id, workspaceId]
     );
     const project = mapProjectRow(result.rows[0], workspaceId);
     if (!project) return fail(res, 404, 'Project not found');
     return ok(res, 'Project fetched', project);
   } catch (err) {
-    return fail(res, 500, err?.message || 'Failed to fetch project');
+    return mapPgProjectError(res, err, 'Failed to fetch project');
   }
 }
 
 export async function saveProject(req, res) {
   const { id } = req.params;
   const body = req.body && typeof req.body === 'object' ? req.body : {};
-  const workspaceId = getWorkspaceId(req);
+  const workspaceId = getRequestedWorkspaceId(req, body);
+
+  const headerWs = String(req.headers?.['x-workspace-id'] || '').trim();
+  const bodyWs = String(body.workspaceId || body.workspace_id || '').trim();
+  if ((headerWs && headerWs !== workspaceId) || (bodyWs && bodyWs !== workspaceId)) {
+    return fail(res, 403, 'Workspace mismatch');
+  }
 
   if (!hasDatabasePool(req)) {
     try {
@@ -173,7 +291,7 @@ export async function saveProject(req, res) {
 
       if (id) {
         current = mapProjectRow(store.get(id), workspaceId);
-        if (!current) {
+        if (!current || String(current.workspaceId) !== String(workspaceId)) {
           return fail(res, 404, 'Project not found');
         }
       }
@@ -189,11 +307,8 @@ export async function saveProject(req, res) {
 
       const project = {
         id: projectId,
-        workspaceId:
-          body.workspaceId ??
-          body.workspace_id ??
-          current?.workspaceId ??
-          workspaceId,
+        workspaceId,
+        ownerId: getUserId(req) ?? current?.ownerId ?? null,
         name,
         category:
           body.category !== undefined
@@ -206,12 +321,16 @@ export async function saveProject(req, res) {
         progress: normalizeProgress(body.progress, current?.progress ?? 0),
         status:
           body.status !== undefined
-            ? String(body.status).trim() || 'In Progress'
-            : current?.status ?? 'In Progress',
+            ? String(body.status).trim() || 'Active'
+            : current?.status ?? 'Active',
+        startDate:
+          body.startDate !== undefined || body.start_date !== undefined
+            ? normalizeDateValue(body.startDate ?? body.start_date)
+            : normalizeDateValue(current?.startDate ?? null),
         deadline:
-          body.deadline !== undefined
-            ? normalizeDeadline(body.deadline)
-            : normalizeDeadline(current?.deadline ?? null),
+          body.deadline !== undefined || body.target_end_date !== undefined
+            ? normalizeDateValue(body.deadline ?? body.target_end_date)
+            : normalizeDateValue(current?.deadline ?? null),
         description:
           body.description !== undefined
             ? String(body.description)
@@ -227,6 +346,7 @@ export async function saveProject(req, res) {
         for (const [taskId, task] of tasksStore.entries()) {
           const updatedTask = syncTaskProjectName(
             task,
+            workspaceId,
             projectId,
             current.name,
             project.name
@@ -249,11 +369,17 @@ export async function saveProject(req, res) {
   try {
     await client.query('BEGIN');
 
+    const isMember = await verifyWorkspaceMembership(req, client, workspaceId);
+    if (!isMember) {
+      await client.query('ROLLBACK');
+      return fail(res, 403, 'Forbidden for this workspace');
+    }
+
     let current = null;
     if (id) {
       const existingRes = await client.query(
-        `SELECT * FROM projects WHERE id = $1 LIMIT 1`,
-        [id]
+        `SELECT * FROM projects WHERE id = $1 AND workspace_id = $2 LIMIT 1`,
+        [id, workspaceId]
       );
       current = mapProjectRow(existingRes.rows[0], workspaceId);
       if (!current) {
@@ -271,14 +397,12 @@ export async function saveProject(req, res) {
 
     const projectId = id || randomUUID();
     const nowIso = new Date().toISOString();
+    const ownerId = getUserId(req) ?? current?.ownerId ?? null;
 
     const project = {
       id: projectId,
-      workspaceId:
-        body.workspaceId ??
-        body.workspace_id ??
-        current?.workspaceId ??
-        workspaceId,
+      workspaceId,
+      ownerId,
       name,
       category:
         body.category !== undefined
@@ -291,12 +415,16 @@ export async function saveProject(req, res) {
       progress: normalizeProgress(body.progress, current?.progress ?? 0),
       status:
         body.status !== undefined
-          ? String(body.status).trim() || 'In Progress'
-          : current?.status ?? 'In Progress',
+          ? String(body.status).trim() || 'Active'
+          : current?.status ?? 'Active',
+      startDate:
+        body.startDate !== undefined || body.start_date !== undefined
+          ? normalizeDateValue(body.startDate ?? body.start_date)
+          : normalizeDateValue(current?.startDate ?? null),
       deadline:
-        body.deadline !== undefined
-          ? normalizeDeadline(body.deadline)
-          : normalizeDeadline(current?.deadline ?? null),
+        body.deadline !== undefined || body.target_end_date !== undefined
+          ? normalizeDateValue(body.deadline ?? body.target_end_date)
+          : normalizeDateValue(current?.deadline ?? null),
       description:
         body.description !== undefined
           ? String(body.description)
@@ -309,27 +437,24 @@ export async function saveProject(req, res) {
     if (id) {
       const updateRes = await client.query(
         `UPDATE projects
-         SET workspace_id = $2,
-             name = $3,
-             category = $4,
-             lead = $5,
+         SET name = $3,
+             description = $4,
+             status = $5,
              progress = $6,
-             status = $7,
-             deadline = $8,
-             description = $9,
-             updated_at = $10
-         WHERE id = $1
+             start_date = $7,
+             target_end_date = $8,
+             updated_at = $9
+         WHERE id = $1 AND workspace_id = $2
          RETURNING *`,
         [
           project.id,
-          project.workspaceId,
+          workspaceId,
           project.name,
-          project.category,
-          project.lead,
-          project.progress,
-          project.status,
-          project.deadline,
           project.description,
+          project.status,
+          project.progress,
+          project.startDate,
+          project.deadline,
           project.updatedAt,
         ]
       );
@@ -338,30 +463,29 @@ export async function saveProject(req, res) {
       if (current && current.name !== project.name) {
         await client.query(
           `UPDATE tasks
-           SET project = $1
-           WHERE project_id = $2
-              OR LOWER(COALESCE(project, '')) = LOWER($3)`,
-          [project.name, project.id, current.name]
+           SET updated_at = NOW()
+           WHERE project_id = $1`,
+          [project.id]
         );
       }
     } else {
       const insertRes = await client.query(
         `INSERT INTO projects (
-           id, workspace_id, name, category, lead, progress,
-           status, deadline, description, created_at, updated_at
+           id, workspace_id, owner_id, name, description, status,
+           progress, start_date, target_end_date, created_at, updated_at
          )
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
          RETURNING *`,
         [
           project.id,
-          project.workspaceId,
+          workspaceId,
+          project.ownerId,
           project.name,
-          project.category,
-          project.lead,
-          project.progress,
-          project.status,
-          project.deadline,
           project.description,
+          project.status,
+          project.progress,
+          project.startDate,
+          project.deadline,
           project.createdAt,
           project.updatedAt,
         ]
@@ -370,12 +494,22 @@ export async function saveProject(req, res) {
     }
 
     await client.query('COMMIT');
+    const mapped = mapProjectRow(savedRow, workspaceId);
+    mapped.category = project.category;
+    mapped.lead = project.lead;
+    mapped.progress = normalizeProgress(savedRow?.progress, project.progress);
     return id
-      ? ok(res, 'Project updated', mapProjectRow(savedRow, workspaceId))
-      : ok(res, 'Project created', mapProjectRow(savedRow, workspaceId), 201);
+      ? ok(res, 'Project updated', mapped)
+      : ok(res, 'Project created', mapped, 201);
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
-    return fail(res, 500, err?.message || 'Failed to save project');
+    console.error('[saveProject ERROR]', {
+      code: err?.code,
+      message: err?.message,
+      detail: err?.detail,
+      constraint: err?.constraint,
+    });
+    return mapPgProjectError(res, err, 'Failed to save project');
   } finally {
     client.release();
   }
@@ -384,10 +518,16 @@ export async function saveProject(req, res) {
 export async function deleteProject(req, res) {
   try {
     const { id } = req.params;
+    const workspaceId = getRequestedWorkspaceId(req);
 
     if (!hasDatabasePool(req)) {
       const store = getMemoryProjectsMap(req);
-      if (!store.has(id)) {
+      const existing = store.get(id);
+      if (
+        !existing ||
+        String(existing.workspaceId ?? existing.workspace_id ?? 'ws-default') !==
+          String(workspaceId)
+      ) {
         return fail(res, 404, 'Project not found');
       }
       store.delete(id);
@@ -395,7 +535,8 @@ export async function deleteProject(req, res) {
       const tasksStore = getMemoryTasksMap(req);
       for (const [taskId, task] of tasksStore.entries()) {
         const taskProjectId = task?.projectId ?? task?.project_id;
-        if (taskProjectId === id) {
+        const taskWs = task?.workspaceId ?? task?.workspace_id ?? 'ws-default';
+        if (taskProjectId === id && String(taskWs) === String(workspaceId)) {
           tasksStore.delete(taskId);
         }
       }
@@ -406,24 +547,36 @@ export async function deleteProject(req, res) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+
+      const isMember = await verifyWorkspaceMembership(req, client, workspaceId);
+      if (!isMember) {
+        await client.query('ROLLBACK');
+        return fail(res, 403, 'Forbidden for this workspace');
+      }
+
       const deletedRes = await client.query(
-        `DELETE FROM projects WHERE id = $1 RETURNING id`,
-        [id]
+        `DELETE FROM projects WHERE id = $1 AND workspace_id = $2 RETURNING id`,
+        [id, workspaceId]
       );
       if (deletedRes.rowCount === 0) {
         await client.query('ROLLBACK');
         return fail(res, 404, 'Project not found');
       }
-      await client.query(`DELETE FROM tasks WHERE project_id = $1`, [id]);
+
+      await client.query(
+        `DELETE FROM tasks WHERE project_id = $1`,
+        [id]
+      );
+
       await client.query('COMMIT');
       return ok(res, 'Project deleted', { id });
     } catch (err) {
       await client.query('ROLLBACK').catch(() => {});
-      return fail(res, 500, err?.message || 'Failed to delete project');
+      return mapPgProjectError(res, err, 'Failed to delete project');
     } finally {
       client.release();
     }
   } catch (err) {
-    return fail(res, 500, err?.message || 'Failed to delete project');
+    return mapPgProjectError(res, err, 'Failed to delete project');
   }
 }

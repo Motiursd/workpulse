@@ -1,31 +1,90 @@
 import { Router } from 'express';
+import { query } from '../db.js';
+import {
+  getUserId,
+  normalizeRole,
+  requireAuth,
+  requireWorkspaceMember,
+  requireWorkspacePermission,
+} from '../middleware/rbac.js';
 
 const router = Router({ mergeParams: true });
 
 const ALLOWED_ROLES = new Set(['owner', 'admin', 'member', 'viewer']);
 
-const invitations = [
-  {
-    id: 1,
-    workspaceId: 1,
-    email: 'qa@workpulse.io',
-    role: 'member',
-    status: 'pending',
-    invitedBy: 'Motiur',
-    createdAt: '2026-12-21T08:00:00.000Z',
-  },
-];
+const invitationsByWorkspace = new Map([
+  [
+    '1',
+    [
+      {
+        id: 1,
+        workspaceId: 1,
+        email: 'qa@workpulse.io',
+        role: 'member',
+        status: 'pending',
+        invitedBy: 'Motiur',
+        createdAt: '2026-12-21T08:00:00.000Z',
+      },
+    ],
+  ],
+]);
 let nextInviteId = 2;
 
-// 47. Workspace Invitation System - list invitations
-router.get('/invitations', (req, res) => {
-  const workspaceId = req.query.workspaceId ? Number(req.query.workspaceId) : null;
-  const status = req.query.status ? String(req.query.status) : null;
-
-  let items = [...invitations];
-  if (workspaceId && Number.isInteger(workspaceId) && workspaceId > 0) {
-    items = items.filter((item) => item.workspaceId === workspaceId);
+function getWorkspaceInvites(workspaceId) {
+  const key = String(workspaceId);
+  if (!invitationsByWorkspace.has(key)) {
+    invitationsByWorkspace.set(key, []);
   }
+  return invitationsByWorkspace.get(key);
+}
+
+async function upsertWorkspaceMember(workspaceId, email, role, userId = null) {
+  const normalizedRole = normalizeRole(role);
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+
+  try {
+    const existing = await query(
+      `SELECT id FROM workspace_members
+       WHERE workspace_id::text = $1::text
+         AND (
+           ($2::text IS NOT NULL AND user_id::text = $2::text)
+           OR ($3::text IS NOT NULL AND LOWER(email) = $3::text)
+         )
+       LIMIT 1`,
+      [String(workspaceId), userId ? String(userId) : null, normalizedEmail || null]
+    );
+
+    if (existing.rowCount > 0) {
+      await query(
+        `UPDATE workspace_members
+         SET role = $1, status = 'active', user_id = COALESCE(user_id, $2)
+         WHERE id = $3`,
+        [normalizedRole, userId ? String(userId) : null, existing.rows[0].id]
+      );
+      return;
+    }
+
+    await query(
+      `INSERT INTO workspace_members (workspace_id, user_id, email, role, status)
+       VALUES ($1, $2, $3, $4, 'active')`,
+      [String(workspaceId), userId ? String(userId) : null, normalizedEmail, normalizedRole]
+    );
+  } catch (err) {
+    if (err?.code === '42P01' || err?.code === '42703') {
+      return;
+    }
+    throw err;
+  }
+}
+
+router.use(requireAuth, requireWorkspaceMember({ minRole: 'viewer' }));
+
+// 47. Workspace Invitation System - list invitations
+router.get('/invitations', requireWorkspacePermission('team:read'), (req, res) => {
+  const workspaceId = String(req.workspaceId);
+  const status = req.query.status ? String(req.query.status).trim().toLowerCase() : null;
+
+  let items = [...getWorkspaceInvites(workspaceId)];
   if (status) {
     items = items.filter((item) => item.status === status);
   }
@@ -34,11 +93,11 @@ router.get('/invitations', (req, res) => {
 });
 
 // 47. Workspace Invitation System - send invitation
-router.post('/invitations', (req, res) => {
-  const email = String(req.body.email || '').trim().toLowerCase();
-  const role = String(req.body.role || 'member').trim().toLowerCase();
-  const workspaceId = Number(req.body.workspaceId || req.params.projectId || 1);
-  const invitedBy = String(req.body.invitedBy || 'Motiur').trim();
+router.post('/invitations', requireWorkspacePermission('invites:manage'), (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const role = String(req.body?.role || 'member').trim().toLowerCase();
+  const workspaceId = String(req.workspaceId);
+  const invitedBy = String(req.user?.name || req.user?.email || 'Member').trim();
 
   if (!email || !email.includes('@')) {
     return res.status(400).json({ error: 'Valid email is required' });
@@ -46,13 +105,14 @@ router.post('/invitations', (req, res) => {
   if (!ALLOWED_ROLES.has(role)) {
     return res.status(400).json({ error: 'Invalid role' });
   }
-  if (!Number.isInteger(workspaceId) || workspaceId <= 0) {
-    return res.status(400).json({ error: 'Valid workspaceId is required' });
+  if (role === 'owner' && req.workspaceRole !== 'owner') {
+    return res.status(403).json({ error: 'Only workspace owner can invite an owner' });
   }
 
+  const invites = getWorkspaceInvites(workspaceId);
   const invite = {
     id: nextInviteId++,
-    workspaceId,
+    workspaceId: Number.isNaN(Number(workspaceId)) ? workspaceId : Number(workspaceId),
     email,
     role,
     status: 'pending',
@@ -60,37 +120,70 @@ router.post('/invitations', (req, res) => {
     createdAt: new Date().toISOString(),
   };
 
-  invitations.push(invite);
+  invites.push(invite);
   return res.status(201).json({ invitation: invite });
 });
 
 // 47. Workspace Invitation System - accept invitation
-router.post('/invitations/:id/accept', (req, res) => {
-  const id = Number(req.params.id);
-  const invite = invitations.find((item) => item.id === id);
-  if (!invite) {
-    return res.status(404).json({ error: 'Invitation not found' });
-  }
-  if (invite.status === 'revoked') {
-    return res.status(400).json({ error: 'Revoked invitation cannot be accepted' });
-  }
+router.post('/invitations/:id/accept', async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Invalid invitation id' });
+    }
 
-  invite.status = 'accepted';
-  invite.acceptedAt = new Date().toISOString();
-  return res.json({ invitation: invite });
+    const invites = getWorkspaceInvites(req.workspaceId);
+    const invite = invites.find((item) => item.id === id);
+    if (!invite) {
+      return res.status(404).json({ error: 'Invitation not found' });
+    }
+
+    const actorEmail = String(req.user?.email || '').trim().toLowerCase();
+    const isAdminOrOwner = req.workspaceRole === 'admin' || req.workspaceRole === 'owner';
+    if (!isAdminOrOwner && actorEmail && invite.email !== actorEmail) {
+      return res.status(403).json({ error: 'Invitation belongs to a different email' });
+    }
+
+    if (invite.status === 'revoked') {
+      return res.status(400).json({ error: 'Revoked invitation cannot be accepted' });
+    }
+
+    invite.status = 'accepted';
+    invite.acceptedAt = new Date().toISOString();
+
+    await upsertWorkspaceMember(
+      req.workspaceId,
+      invite.email,
+      invite.role,
+      actorEmail === invite.email ? getUserId(req.user) : null
+    );
+
+    return res.json({ invitation: invite });
+  } catch (err) {
+    return next(err);
+  }
 });
 
 // 47. Workspace Invitation System - revoke invitation
-router.post('/invitations/:id/revoke', (req, res) => {
-  const id = Number(req.params.id);
-  const invite = invitations.find((item) => item.id === id);
-  if (!invite) {
-    return res.status(404).json({ error: 'Invitation not found' });
-  }
+router.post(
+  '/invitations/:id/revoke',
+  requireWorkspacePermission('invites:manage'),
+  (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Invalid invitation id' });
+    }
 
-  invite.status = 'revoked';
-  invite.revokedAt = new Date().toISOString();
-  return res.json({ invitation: invite });
-});
+    const invites = getWorkspaceInvites(req.workspaceId);
+    const invite = invites.find((item) => item.id === id);
+    if (!invite) {
+      return res.status(404).json({ error: 'Invitation not found' });
+    }
+
+    invite.status = 'revoked';
+    invite.revokedAt = new Date().toISOString();
+    return res.json({ invitation: invite });
+  }
+);
 
 export default router;
