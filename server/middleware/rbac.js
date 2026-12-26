@@ -1,13 +1,29 @@
 import { forbidden, unauthorized } from '../errors.js';
+import { query } from '../db.js';
 
-const ROLE_RANK = {
+const ROLE_RANK = Object.freeze({
   viewer: 1,
   member: 2,
   lead: 3,
   admin: 4,
-};
+  owner: 5,
+});
 
-export const ROLE_PERMISSIONS = {
+export const ROLE_PERMISSIONS = Object.freeze({
+  owner: new Set([
+    'projects:read',
+    'projects:write',
+    'projects:delete',
+    'tasks:read',
+    'tasks:write',
+    'tasks:delete',
+    'team:read',
+    'team:manage',
+    'invites:manage',
+    'settings:manage',
+    'security:manage',
+    'audit:read',
+  ]),
   admin: new Set([
     'projects:read',
     'projects:write',
@@ -17,6 +33,8 @@ export const ROLE_PERMISSIONS = {
     'tasks:delete',
     'team:read',
     'team:manage',
+    'invites:manage',
+    'settings:manage',
     'audit:read',
   ]),
   lead: new Set([
@@ -38,10 +56,16 @@ export const ROLE_PERMISSIONS = {
     'tasks:read',
     'team:read',
   ]),
-};
+});
 
 export function normalizeRole(role) {
   return String(role || 'viewer').toLowerCase().trim();
+}
+
+export function getUserId(user) {
+  if (!user) return null;
+  const raw = user.id ?? user.userId ?? user.sub ?? null;
+  return raw ? String(raw).trim() : null;
 }
 
 export function hasMinimumRole(role, minRole) {
@@ -60,13 +84,17 @@ export function requireAuth(req, _res, next) {
   return next();
 }
 
+function getEffectiveRole(req) {
+  return normalizeRole(req.workspaceRole || req.user?.role || 'member');
+}
+
 export function requireRole(...allowedRoles) {
   const normalized = allowedRoles.map((r) => normalizeRole(r));
   return (req, _res, next) => {
     if (!req.user) {
       return next(unauthorized('Authentication required.'));
     }
-    const userRole = normalizeRole(req.user.role || 'member');
+    const userRole = getEffectiveRole(req);
     if (!normalized.includes(userRole)) {
       return next(forbidden('You do not have permission for this action.'));
     }
@@ -79,7 +107,7 @@ export function requirePermission(permission) {
     if (!req.user) {
       return next(unauthorized('Authentication required.'));
     }
-    const userRole = normalizeRole(req.user.role || 'member');
+    const userRole = getEffectiveRole(req);
     if (!hasPermission(userRole, permission)) {
       return next(forbidden('You do not have permission for this action.'));
     }
@@ -91,28 +119,144 @@ export function requireAdmin(req, _res, next) {
   if (!req.user) {
     return next(unauthorized('Authentication required.'));
   }
-  const userRole = normalizeRole(req.user.role || 'member');
-  if (userRole !== 'admin') {
+  const userRole = getEffectiveRole(req);
+  if (userRole !== 'admin' && userRole !== 'owner') {
     return next(forbidden('Admin access required.'));
   }
   return next();
 }
 
-/**
- * Object-Level Authorization:
- * Admin সবসময় পাবে; বাকিরা ownerId, assignee/member তালিকায় থাকতে হবে।
- */
-export function canAccessResource({ ownerId, memberIds = [], user }) {
-  if (!user) return false;
-  const userRole = normalizeRole(user.role);
-  if (userRole === 'admin') return true;
-  if (ownerId && String(ownerId) === String(user.id)) return true;
-  return memberIds.some((id) => String(id) === String(user.id));
+function resolveWorkspaceCandidate(req) {
+  const paramWs = req.params?.workspaceId ? String(req.params.workspaceId).trim() : '';
+  const headerWs = req.headers?.['x-workspace-id']
+    ? String(req.headers['x-workspace-id']).trim()
+    : '';
+  const bodyWs = req.body?.workspaceId ?? req.body?.workspace_id ?? '';
+  const tokenWs = req.user?.workspaceId ?? req.user?.workspace_id ?? '';
+
+  if (paramWs && headerWs && paramWs !== headerWs) {
+    return { conflict: true, workspaceId: null };
+  }
+
+  const workspaceId = String(paramWs || headerWs || bodyWs || tokenWs || '').trim();
+  return { conflict: false, workspaceId };
 }
 
-export function filterItemsForUser(items = [], user) {
+async function queryMembership(workspaceId, userId, email) {
+  try {
+    return await query(
+      `SELECT workspace_id, role
+       FROM workspace_members
+       WHERE workspace_id::text = $1::text
+         AND (
+           ($2::text IS NOT NULL AND user_id::text = $2::text)
+           OR ($3::text IS NOT NULL AND LOWER(email) = $3::text)
+         )
+         AND COALESCE(status, 'active') IN ('active', 'Active')
+       LIMIT 1`,
+      [workspaceId, userId, email]
+    );
+  } catch (err) {
+    // Fallback for schemas without email/status columns on workspace_members
+    if (err?.code === '42703') {
+      return query(
+        `SELECT workspace_id, role
+         FROM workspace_members
+         WHERE workspace_id::text = $1::text
+           AND $2::text IS NOT NULL
+           AND user_id::text = $2::text
+         LIMIT 1`,
+        [workspaceId, userId]
+      );
+    }
+    throw err;
+  }
+}
+
+/**
+ * Workspace-scoped membership guard:
+ * Param/header/body/token থেকে workspaceId নিয়ে DB-এর workspace_members থেকে membership ও role যাচাই করে।
+ */
+export function requireWorkspaceMember(options = {}) {
+  const minRole = options.minRole ? normalizeRole(options.minRole) : null;
+
+  return async (req, _res, next) => {
+    if (!req.user) {
+      return next(unauthorized('Authentication required.'));
+    }
+
+    const { conflict, workspaceId } = resolveWorkspaceCandidate(req);
+    if (conflict) {
+      return next(forbidden('Workspace ID mismatch between path and header.'));
+    }
+    if (!workspaceId) {
+      return next(forbidden('Workspace context is required.'));
+    }
+
+    const userId = getUserId(req.user);
+    const email = String(req.user?.email || '').trim().toLowerCase() || null;
+
+    if (!userId && !email) {
+      return next(unauthorized('Invalid user identity in token.'));
+    }
+
+    try {
+      const res = await queryMembership(workspaceId, userId, email);
+
+      if (res.rowCount === 0) {
+        return next(forbidden('Access denied for this workspace.'));
+      }
+
+      const wsRole = normalizeRole(res.rows[0].role || req.user.role || 'member');
+      if (minRole && !hasMinimumRole(wsRole, minRole)) {
+        return next(forbidden('Insufficient workspace role for this action.'));
+      }
+
+      req.workspaceId = String(res.rows[0].workspace_id);
+      req.workspaceRole = wsRole;
+      return next();
+    } catch (err) {
+      if (err?.code === '42P01') {
+        return next(forbidden('Workspace membership table is not configured.'));
+      }
+      return next(err);
+    }
+  };
+}
+
+/**
+ * Workspace membership + granular permission guard in a single middleware chain.
+ */
+export function requireWorkspacePermission(permission, options = {}) {
+  const memberGuard = requireWorkspaceMember(options);
+  const permGuard = requirePermission(permission);
+
+  return (req, res, next) => {
+    memberGuard(req, res, (err) => {
+      if (err) return next(err);
+      return permGuard(req, res, next);
+    });
+  };
+}
+
+/**
+ * Object-Level Authorization (same-workspace assumed):
+ * Workspace Admin/Owner সবসময় পাবে; বাকিরা ownerId বা member/assignee তালিকায় থাকতে হবে।
+ */
+export function canAccessResource({ ownerId, memberIds = [], user, workspaceRole = null }) {
+  const userId = getUserId(user);
+  if (!userId) return false;
+
+  const effectiveRole = normalizeRole(workspaceRole || user.role);
+  if (effectiveRole === 'admin' || effectiveRole === 'owner') return true;
+  if (ownerId && String(ownerId) === userId) return true;
+  return memberIds.some((id) => id && String(id) === userId);
+}
+
+export function filterItemsForUser(items = [], user, workspaceRole = null) {
   if (!Array.isArray(items) || !user) return [];
-  if (normalizeRole(user.role) === 'admin') return items;
+  const effectiveRole = normalizeRole(workspaceRole || user.role);
+  if (effectiveRole === 'admin' || effectiveRole === 'owner') return items;
 
   return items.filter((item) => {
     const memberIds = [
@@ -126,11 +270,12 @@ export function filterItemsForUser(items = [], user) {
       ownerId: item?.ownerId ?? item?.owner_id ?? item?.createdBy ?? item?.created_by,
       memberIds,
       user,
+      workspaceRole: effectiveRole,
     });
   });
 }
 
-export function assertObjectAccess(resource, user) {
+export function assertObjectAccess(resource, user, workspaceRole = null) {
   const memberIds = [
     ...(Array.isArray(resource?.memberIds) ? resource.memberIds : []),
     ...(Array.isArray(resource?.member_ids) ? resource.member_ids : []),
@@ -140,7 +285,7 @@ export function assertObjectAccess(resource, user) {
   const ownerId =
     resource?.ownerId ?? resource?.owner_id ?? resource?.createdBy ?? resource?.created_by;
 
-  if (!canAccessResource({ ownerId, memberIds, user })) {
+  if (!canAccessResource({ ownerId, memberIds, user, workspaceRole })) {
     throw forbidden('Access denied for this workspace resource.');
   }
 }

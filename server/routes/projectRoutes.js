@@ -16,6 +16,7 @@ import {
 import {
   requireAuth,
   requireAdmin,
+  requireWorkspaceMember,
   filterItemsForUser,
 } from '../middleware/rbac.js';
 
@@ -104,7 +105,7 @@ function normalizeProjectQuery(req, res, next) {
       return originalJson(body);
     }
 
-    const scoped = filterItemsForUser(extracted.list, req.user);
+    const scoped = filterItemsForUser(extracted.list, req.user, req.workspaceRole);
     const {
       search: q,
       status: st,
@@ -176,11 +177,24 @@ function validateProjectId(req, _res, next) {
   return next();
 }
 
-router.get('/', requireAuth, normalizeProjectQuery, listProjects);
-router.get('/:id', requireAuth, validateProjectId, getProject);
+router.get(
+  '/',
+  requireAuth,
+  requireWorkspaceMember(),
+  normalizeProjectQuery,
+  listProjects
+);
+router.get(
+  '/:id',
+  requireAuth,
+  requireWorkspaceMember(),
+  validateProjectId,
+  getProject
+);
 router.post(
   '/',
   requireAuth,
+  requireWorkspaceMember({ minRole: 'admin' }),
   requireAdmin,
   attachActorMetadata,
   createCheck,
@@ -189,6 +203,7 @@ router.post(
 router.patch(
   '/:id',
   requireAuth,
+  requireWorkspaceMember({ minRole: 'admin' }),
   requireAdmin,
   validateProjectId,
   attachActorMetadata,
@@ -198,6 +213,7 @@ router.patch(
 router.put(
   '/:id',
   requireAuth,
+  requireWorkspaceMember({ minRole: 'admin' }),
   requireAdmin,
   validateProjectId,
   attachActorMetadata,
@@ -207,6 +223,7 @@ router.put(
 router.delete(
   '/:id',
   requireAuth,
+  requireWorkspaceMember({ minRole: 'admin' }),
   requireAdmin,
   validateProjectId,
   deleteProject

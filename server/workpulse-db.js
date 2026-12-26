@@ -3,6 +3,116 @@ import { ensureDatabaseStructure } from './db/seedPermissions.js';
 
 let schemaInitialized = false;
 
+async function ensureCompositeWorkspaceConstraints() {
+  // Ensure workspace_members has columns expected by RBAC & Search queries
+  await query(`
+    ALTER TABLE workspace_members
+      ADD COLUMN IF NOT EXISTS email TEXT,
+      ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active';
+  `);
+
+  await query(`
+    CREATE INDEX IF NOT EXISTS idx_workspace_members_email_lower
+      ON workspace_members (LOWER(email));
+  `);
+
+  // Ensure default workspace exists so legacy/default records satisfy FKs
+  await query(`
+    INSERT INTO workspaces (id, name, slug)
+    VALUES ('ws-default', 'Default Workspace', 'default-workspace')
+    ON CONFLICT (id) DO NOTHING;
+  `);
+
+  // Ensure projects has workspace_id and composite uniqueness (id, workspace_id)
+  await query(`
+    ALTER TABLE projects
+      ADD COLUMN IF NOT EXISTS workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE;
+  `);
+
+  await query(`
+    UPDATE projects
+    SET workspace_id = 'ws-default'
+    WHERE workspace_id IS NULL;
+  `);
+
+  await query(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint
+        WHERE conname = 'projects_id_workspace_id_key'
+      ) THEN
+        ALTER TABLE projects
+          ADD CONSTRAINT projects_id_workspace_id_key UNIQUE (id, workspace_id);
+      END IF;
+    END $$;
+  `);
+
+  await query(`
+    CREATE INDEX IF NOT EXISTS idx_projects_workspace_id
+      ON projects (workspace_id);
+  `);
+
+  // Ensure tasks has workspace_id and same-workspace composite FK to projects
+  await query(`
+    ALTER TABLE tasks
+      ADD COLUMN IF NOT EXISTS workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE;
+  `);
+
+  await query(`
+    UPDATE tasks t
+    SET workspace_id = COALESCE(
+      (SELECT p.workspace_id FROM projects p WHERE p.id = t.project_id LIMIT 1),
+      'ws-default'
+    )
+    WHERE t.workspace_id IS NULL;
+  `);
+
+  await query(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint
+        WHERE conname = 'fk_tasks_project_workspace'
+      ) THEN
+        ALTER TABLE tasks
+          ADD CONSTRAINT fk_tasks_project_workspace
+          FOREIGN KEY (project_id, workspace_id)
+          REFERENCES projects (id, workspace_id)
+          ON DELETE CASCADE;
+      END IF;
+    EXCEPTION
+      WHEN others THEN
+        -- Skip if legacy orphan rows exist; fix orphan rows before enforcing FK
+        RAISE NOTICE '[WorkPulse DB] Skipped fk_tasks_project_workspace: %', SQLERRM;
+    END $$;
+  `);
+
+  await query(`
+    CREATE INDEX IF NOT EXISTS idx_tasks_workspace_workspace_status
+      ON tasks (workspace_id, status);
+  `);
+
+  // Ensure calendar_events also scopes by workspace_id
+  await query(`
+    ALTER TABLE calendar_events
+      ADD COLUMN IF NOT EXISTS workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE;
+  `);
+
+  await query(`
+    UPDATE calendar_events
+    SET workspace_id = 'ws-default'
+    WHERE workspace_id IS NULL;
+  `);
+
+  await query(`
+    CREATE INDEX IF NOT EXISTS idx_calendar_events_workspace_range
+      ON calendar_events (workspace_id, starts_at, ends_at);
+  `);
+}
+
 export async function ensureWorkpulseSchema() {
   if (schemaInitialized) return true;
 
@@ -108,23 +218,26 @@ export async function ensureWorkpulseSchema() {
     CREATE TABLE IF NOT EXISTS workspace_members (
       workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      email TEXT,
       role TEXT NOT NULL DEFAULT 'member',
+      status TEXT NOT NULL DEFAULT 'active',
       joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       PRIMARY KEY (workspace_id, user_id)
     );
   `);
 
-  // Phase 1: Core Projects & Tasks (safe if already created by seedPermissions)
+  // Phase 1: Core Projects & Tasks
   await query(`
     CREATE TABLE IF NOT EXISTS projects (
       id TEXT PRIMARY KEY,
-      workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
       name TEXT NOT NULL,
       description TEXT DEFAULT '',
       status TEXT NOT NULL DEFAULT 'active',
       owner_id TEXT REFERENCES users(id) ON DELETE SET NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (id, workspace_id)
     );
   `);
 
@@ -135,7 +248,8 @@ export async function ensureWorkpulseSchema() {
   await query(`
     CREATE TABLE IF NOT EXISTS tasks (
       id TEXT PRIMARY KEY,
-      project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      project_id TEXT NOT NULL,
       title TEXT NOT NULL,
       description TEXT DEFAULT '',
       status TEXT NOT NULL DEFAULT 'todo',
@@ -143,12 +257,20 @@ export async function ensureWorkpulseSchema() {
       assignee_id TEXT REFERENCES users(id) ON DELETE SET NULL,
       due_date TIMESTAMPTZ,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CONSTRAINT fk_tasks_project_workspace
+        FOREIGN KEY (project_id, workspace_id)
+        REFERENCES projects (id, workspace_id)
+        ON DELETE CASCADE
     );
   `);
 
   await query(`
     CREATE INDEX IF NOT EXISTS idx_tasks_project_status ON tasks (project_id, status);
+  `);
+
+  await query(`
+    CREATE INDEX IF NOT EXISTS idx_tasks_workspace_id ON tasks (workspace_id);
   `);
 
   // Phase 1: Task Comments & File Attachments
@@ -185,7 +307,7 @@ export async function ensureWorkpulseSchema() {
   await query(`
     CREATE TABLE IF NOT EXISTS calendar_events (
       id TEXT PRIMARY KEY,
-      workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
       project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
       title TEXT NOT NULL,
       description TEXT DEFAULT '',
@@ -225,6 +347,7 @@ export async function ensureWorkpulseSchema() {
       WHERE read_at IS NULL;
   `);
 
+  await ensureCompositeWorkspaceConstraints();
   await ensureDatabaseStructure();
 
   schemaInitialized = true;
@@ -241,4 +364,3 @@ export async function cleanupExpiredAuthRecords() {
 }
 
 export default { ensureWorkpulseSchema, cleanupExpiredAuthRecords };
-
