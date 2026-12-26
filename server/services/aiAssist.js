@@ -1,9 +1,10 @@
+
 function fallback(reason, details = {}) {
   const baseReply =
     details.structuredReply ||
     '## WorkPulse AI Response\n- **Goal:** Clarify objective and scope\n- **Next Task:** Assign owner and deadline';
   return {
-    reply: baseReply,
+    reply: `${baseReply}\n- **Status:** AI is unavailable (${reason}).`,
     fallback: true,
     reason,
     mode: details.mode || 'general',

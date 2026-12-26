@@ -48,6 +48,18 @@ function normalizeProgress(val, fallback = 0) {
   return Math.max(0, Math.min(100, Math.trunc(num)));
 }
 
+function isCompletedStatus(status) {
+  return String(status || '').trim().toLowerCase() === 'completed';
+}
+
+function resolveProjectProgress(rawProgress, status, fallback = 0) {
+  const effectiveFallback = isCompletedStatus(status) ? 100 : fallback;
+  if (rawProgress === undefined || rawProgress === null || rawProgress === '') {
+    return effectiveFallback;
+  }
+  return normalizeProgress(rawProgress, effectiveFallback);
+}
+
 function getWorkspaceId(req) {
   return (
     req.user?.workspaceId ||
@@ -81,6 +93,8 @@ function syncTaskProjectName(task, projectId, oldName, newName) {
 function mapProjectRow(row, fallbackWorkspaceId = 'ws-default') {
   if (!row) return null;
   const payload = row.data && typeof row.data === 'object' ? row.data : {};
+  const status = row.status ?? payload.status ?? 'In Progress';
+  const rawProgress = row.progress ?? payload.progress;
 
   return {
     id: row.id,
@@ -92,8 +106,8 @@ function mapProjectRow(row, fallbackWorkspaceId = 'ws-default') {
     name: row.name ?? payload.name ?? '',
     category: row.category ?? payload.category ?? 'General',
     lead: row.lead ?? payload.lead ?? 'Unassigned',
-    progress: normalizeProgress(row.progress ?? payload.progress, 0),
-    status: row.status ?? payload.status ?? 'In Progress',
+    progress: resolveProjectProgress(rawProgress, status, 0),
+    status,
     deadline: normalizeDeadline(row.deadline ?? payload.deadline ?? null),
     description: row.description ?? payload.description ?? '',
     createdAt: row.created_at ?? row.createdAt ?? payload.createdAt ?? null,
@@ -186,6 +200,10 @@ export async function saveProject(req, res) {
 
       const projectId = id || randomUUID();
       const nowIso = new Date().toISOString();
+      const status =
+        body.status !== undefined
+          ? String(body.status).trim() || 'In Progress'
+          : current?.status ?? 'In Progress';
 
       const project = {
         id: projectId,
@@ -203,11 +221,12 @@ export async function saveProject(req, res) {
           body.lead !== undefined
             ? String(body.lead).trim() || 'Unassigned'
             : current?.lead ?? 'Unassigned',
-        progress: normalizeProgress(body.progress, current?.progress ?? 0),
-        status:
-          body.status !== undefined
-            ? String(body.status).trim() || 'In Progress'
-            : current?.status ?? 'In Progress',
+        progress: resolveProjectProgress(
+          body.progress,
+          status,
+          current?.progress ?? 0
+        ),
+        status,
         deadline:
           body.deadline !== undefined
             ? normalizeDeadline(body.deadline)
@@ -271,6 +290,10 @@ export async function saveProject(req, res) {
 
     const projectId = id || randomUUID();
     const nowIso = new Date().toISOString();
+    const status =
+      body.status !== undefined
+        ? String(body.status).trim() || 'In Progress'
+        : current?.status ?? 'In Progress';
 
     const project = {
       id: projectId,
@@ -288,11 +311,12 @@ export async function saveProject(req, res) {
         body.lead !== undefined
           ? String(body.lead).trim() || 'Unassigned'
           : current?.lead ?? 'Unassigned',
-      progress: normalizeProgress(body.progress, current?.progress ?? 0),
-      status:
-        body.status !== undefined
-          ? String(body.status).trim() || 'In Progress'
-          : current?.status ?? 'In Progress',
+      progress: resolveProjectProgress(
+        body.progress,
+        status,
+        current?.progress ?? 0
+      ),
+      status,
       deadline:
         body.deadline !== undefined
           ? normalizeDeadline(body.deadline)

@@ -15,7 +15,12 @@ const ALL_PERMISSIONS = [
 
 const ROLE_PERMISSIONS = {
   [ROLES.ADMIN]: ALL_PERMISSIONS,
-  [ROLES.MEMBER]: [],
+  [ROLES.MEMBER]: [
+    'project:create',
+    'project:edit',
+    'task:create',
+    'task:edit',
+  ],
 };
 
 export function normalizeRole(role) {

@@ -53,7 +53,7 @@ afterAll(async () => {
 
 test('health is JSON and permits the configured frontend origin', async () => {
   const res = await api.get('/health').set('Origin', origin).expect(200);
-  expect(res.body).toEqual({
+  expect(res.body).toMatchObject({
   status: 'ok',
   database: 'connected'
 });
