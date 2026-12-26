@@ -26,13 +26,18 @@ function mapMemberRow(row) {
 
   return {
     id: row.id,
-    workspaceId: row.workspace_id ?? row.workspaceId ?? payload.workspaceId ?? null,
+    workspaceId:
+      row.workspace_id ?? row.workspaceId ?? payload.workspaceId ?? null,
     name: row.name ?? payload.name ?? '',
-    email: (row.email ?? payload.email ?? '').toLowerCase(),
+    email: String(row.email ?? payload.email ?? '').toLowerCase(),
     role: row.role ?? payload.role ?? 'Member',
     department: row.department ?? payload.department ?? 'General',
+    title: row.title ?? payload.title ?? '',
     status: row.status ?? payload.status ?? 'Active',
-    activeTasks: Number(row.active_tasks ?? row.activeTasks ?? payload.activeTasks ?? 0),
+    capacity: Number(row.capacity ?? payload.capacity ?? 100),
+    activeTasks: Number(
+      row.active_tasks ?? row.activeTasks ?? payload.activeTasks ?? 0
+    ),
     createdAt: row.created_at ?? row.createdAt ?? payload.createdAt ?? null,
     updatedAt: row.updated_at ?? row.updatedAt ?? payload.updatedAt ?? null,
   };
@@ -54,7 +59,10 @@ function validateMemberBody(body, isUpdate) {
     }
   }
   if (body.department !== undefined) {
-    if (typeof body.department !== 'string' || body.department.trim().length === 0) {
+    if (
+      typeof body.department !== 'string' ||
+      body.department.trim().length === 0
+    ) {
       return 'Invalid department';
     }
   }
@@ -63,17 +71,31 @@ function validateMemberBody(body, isUpdate) {
       return 'Invalid role';
     }
   }
+  if (body.title !== undefined && typeof body.title !== 'string') {
+    return 'Invalid title';
+  }
   if (body.activeTasks !== undefined) {
-    if (!Number.isInteger(body.activeTasks) || body.activeTasks < 0 || body.activeTasks > 10000) {
+    if (
+      !Number.isInteger(body.activeTasks) ||
+      body.activeTasks < 0 ||
+      body.activeTasks > 10000
+    ) {
       return 'Invalid activeTasks';
     }
   }
   if (body.capacity !== undefined) {
-    if (!Number.isInteger(body.capacity) || body.capacity < 0 || body.capacity > 100) {
+    if (
+      !Number.isInteger(body.capacity) ||
+      body.capacity < 0 ||
+      body.capacity > 100
+    ) {
       return 'Invalid capacity';
     }
   }
-  if (!isUpdate && (typeof body.name !== 'string' || body.name.trim().length === 0)) {
+  if (
+    !isUpdate &&
+    (typeof body.name !== 'string' || body.name.trim().length === 0)
+  ) {
     return 'Name is required';
   }
   return null;
@@ -190,12 +212,19 @@ export async function saveMember(req, res) {
         workspaceId: body.workspaceId ?? current?.workspaceId ?? workspaceId,
         name: body.name !== undefined ? body.name.trim() : current?.name ?? '',
         email,
-        role: body.role !== undefined ? body.role.trim() : current?.role ?? 'Member',
+        role:
+          body.role !== undefined ? body.role.trim() : current?.role ?? 'Member',
         department:
           body.department !== undefined
             ? body.department.trim()
             : current?.department ?? 'General',
-        status: body.status !== undefined ? body.status.trim() : current?.status ?? 'Active',
+        title:
+          body.title !== undefined ? body.title.trim() : current?.title ?? '',
+        status:
+          body.status !== undefined
+            ? body.status.trim()
+            : current?.status ?? 'Active',
+        capacity: Number(body.capacity ?? current?.capacity ?? 100),
         activeTasks: Number(body.activeTasks ?? current?.activeTasks ?? 0),
         createdAt: current?.createdAt ?? nowIso,
         updatedAt: nowIso,
@@ -258,12 +287,19 @@ export async function saveMember(req, res) {
       workspaceId: body.workspaceId ?? current?.workspaceId ?? workspaceId,
       name: body.name !== undefined ? body.name.trim() : current?.name ?? '',
       email,
-      role: body.role !== undefined ? body.role.trim() : current?.role ?? 'Member',
+      role:
+        body.role !== undefined ? body.role.trim() : current?.role ?? 'Member',
       department:
         body.department !== undefined
           ? body.department.trim()
           : current?.department ?? 'General',
-      status: body.status !== undefined ? body.status.trim() : current?.status ?? 'Active',
+      title:
+        body.title !== undefined ? body.title.trim() : current?.title ?? '',
+      status:
+        body.status !== undefined
+          ? body.status.trim()
+          : current?.status ?? 'Active',
+      capacity: Number(body.capacity ?? current?.capacity ?? 100),
       activeTasks: Number(body.activeTasks ?? current?.activeTasks ?? 0),
       createdAt: current?.createdAt ?? nowIso,
       updatedAt: nowIso,

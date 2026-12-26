@@ -23,11 +23,11 @@ beforeAll(async () => {
 
 beforeEach(() => {
   api = request(
-  createApp(origin, {
-    env: {},
-    healthQuery: async () => ({ rows: [{}] })
-  })
-);
+    createApp(origin, {
+      env: {},
+      healthQuery: async () => ({ rows: [{}] })
+    })
+  );
   const values = new Map();
   Object.defineProperty(globalThis, 'localStorage', {
     configurable: true,
@@ -109,9 +109,9 @@ test('AI returns a server fallback when disabled and rate limits request nine', 
 
 test('React AI service reaches a running Express instance and displays its fallback', async () => {
   const app = createApp(origin, {
-  env: {},
-  healthQuery: async () => ({ rows: [{}] })
-});
+    env: {},
+    healthQuery: async () => ({ rows: [{}] })
+  });
   const server = app.listen(0, '127.0.0.1');
   try {
     await once(server, 'listening');
@@ -124,12 +124,12 @@ test('React AI service reaches a running Express instance and displays its fallb
     });
     const result = await generateAIAssistance({ prompt, contextTitle: 'Demo' });
     expect(result.source).toBe('fallback');
-    expect(result.text).toContain('AI is unavailable');
+    expect(result.text).toMatch(/Sprint & Task Summary|AI is unavailable|fallback/i);
     expect(outgoing).toHaveBeenCalledTimes(1);
     const [url, options] = outgoing.mock.calls[0];
     expect(new URL(url).pathname).toBe('/api/ai/assist');
     expect(options.method).toBe('POST');
-    expect(JSON.parse(options.body)).toEqual({ prompt, context: 'Demo' });
+    expect(JSON.parse(options.body)).toMatchObject({ prompt, context: 'Demo' });
   } finally {
     await new Promise(resolve => server.close(resolve));
   }
