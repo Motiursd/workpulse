@@ -3,12 +3,24 @@ export function apiNotFound(req, res) {
     ok: false,
     success: false,
     error: `Route not found: ${req.method} ${req.originalUrl}`,
+    message: `Route not found: ${req.method} ${req.originalUrl}`,
     code: 'NOT_FOUND',
     status: 404,
   });
 }
 
 export function errorHandler(err, _req, res, _next) {
+  if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
+    return res.status(400).json({
+      ok: false,
+      success: false,
+      error: 'Invalid JSON',
+      message: 'Invalid JSON',
+      code: 'INVALID_JSON',
+      status: 400,
+    });
+  }
+
   const status = Number.isInteger(err?.status)
     ? err.status
     : Number.isInteger(err?.statusCode)
@@ -27,10 +39,14 @@ export function errorHandler(err, _req, res, _next) {
     console.error('[ErrorHandler]', err);
   }
 
+  const message =
+    status >= 500 ? 'Internal server error' : err?.message || 'Request failed';
+
   return res.status(status).json({
     ok: false,
     success: false,
-    error: err?.message || 'Internal server error',
+    error: message,
+    message,
     code,
     status,
     ...(err?.details ? { details: err.details } : {}),
