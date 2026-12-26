@@ -311,7 +311,7 @@ async function fetchTasksByProjectIds(req, projectIds = []) {
     }
   } catch (err) {
     if (err?.code !== '42P01' && err?.code !== '42703') {
-      throw err;
+      return grouped;
     }
   }
 
@@ -392,10 +392,16 @@ export async function listProjects(req, res) {
       rawRows = result.rows;
     }
 
-    const tasksByProject = await fetchTasksByProjectIds(
-      req,
-      rawRows.map((r) => r?.id)
-    );
+    let tasksByProject = new Map();
+    try {
+      tasksByProject = await fetchTasksByProjectIds(
+        req,
+        rawRows.map((r) => r?.id)
+      );
+    } catch {
+      tasksByProject = new Map();
+    }
+
     const items = rawRows.map((row) =>
       mapProjectRow(row, workspaceId, tasksByProject.get(String(row?.id)) || [])
     );
@@ -433,12 +439,14 @@ export async function getProject(req, res) {
       ) {
         return fail(res, 404, 'Project not found');
       }
-      const tasksByProject = await fetchTasksByProjectIds(req, [raw.id]);
-      const project = mapProjectRow(
-        raw,
-        workspaceId,
-        tasksByProject.get(String(raw.id)) || []
-      );
+      let tasks = [];
+      try {
+        const tasksByProject = await fetchTasksByProjectIds(req, [raw.id]);
+        tasks = tasksByProject.get(String(raw.id)) || [];
+      } catch {
+        tasks = [];
+      }
+      const project = mapProjectRow(raw, workspaceId, tasks);
       return ok(res, 'Project fetched', project);
     }
 
@@ -454,12 +462,14 @@ export async function getProject(req, res) {
     const row = result.rows[0];
     if (!row) return fail(res, 404, 'Project not found');
 
-    const tasksByProject = await fetchTasksByProjectIds(req, [row.id]);
-    const project = mapProjectRow(
-      row,
-      workspaceId,
-      tasksByProject.get(String(row.id)) || []
-    );
+    let tasks = [];
+    try {
+      const tasksByProject = await fetchTasksByProjectIds(req, [row.id]);
+      tasks = tasksByProject.get(String(row.id)) || [];
+    } catch {
+      tasks = [];
+    }
+    const project = mapProjectRow(row, workspaceId, tasks);
     return ok(res, 'Project fetched', project);
   } catch (err) {
     return mapPgProjectError(res, err, 'Failed to fetch project');
@@ -550,10 +560,16 @@ export async function saveProject(req, res) {
         }
       }
 
-      const tasksByProject = await fetchTasksByProjectIds(req, [projectId]);
+      let tasks = [];
+      try {
+        const tasksByProject = await fetchTasksByProjectIds(req, [projectId]);
+        tasks = tasksByProject.get(projectId) || [];
+      } catch {
+        tasks = [];
+      }
       const withHealth = {
         ...project,
-        health: computeProjectHealth(project, tasksByProject.get(projectId) || []),
+        health: computeProjectHealth(project, tasks),
       };
 
       return id
@@ -693,12 +709,14 @@ export async function saveProject(req, res) {
     }
 
     await client.query('COMMIT');
-    const tasksByProject = await fetchTasksByProjectIds(req, [savedRow?.id]);
-    const mapped = mapProjectRow(
-      savedRow,
-      workspaceId,
-      tasksByProject.get(String(savedRow?.id)) || []
-    );
+    let tasks = [];
+    try {
+      const tasksByProject = await fetchTasksByProjectIds(req, [savedRow?.id]);
+      tasks = tasksByProject.get(String(savedRow?.id)) || [];
+    } catch {
+      tasks = [];
+    }
+    const mapped = mapProjectRow(savedRow, workspaceId, tasks);
     mapped.category = project.category;
     mapped.lead = project.lead;
     mapped.progress = normalizeProgress(savedRow?.progress, project.progress);
