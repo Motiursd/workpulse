@@ -155,11 +155,174 @@ function syncTaskProjectName(task, workspaceId, projectId, oldName, newName) {
   };
 }
 
-function mapProjectRow(row, fallbackWorkspaceId = 'ws-default') {
+function computeProjectHealth(project, tasks = [], nowMs = Date.now()) {
+  const projectTasks = Array.isArray(tasks) ? tasks : [];
+  const totalTasks = projectTasks.length;
+
+  let completedTasks = 0;
+  let blockedTasks = 0;
+  let overdueTasks = 0;
+  const openAssigneeCounts = new Map();
+
+  for (const t of projectTasks) {
+    const status = String(t?.status || '').trim().toLowerCase();
+    const isDone = status === 'done' || status === 'completed' || status === 'closed';
+    const isBlocked =
+      status === 'blocked' || status === 'stuck' || Boolean(t?.blocked);
+
+    if (isDone) completedTasks += 1;
+    if (isBlocked) blockedTasks += 1;
+
+    const rawDue = t?.due_date ?? t?.dueDate ?? t?.deadline ?? null;
+    if (!isDone && rawDue) {
+      const dueMs = new Date(rawDue).getTime();
+      if (Number.isFinite(dueMs) && dueMs < nowMs) {
+        overdueTasks += 1;
+      }
+    }
+
+    if (!isDone) {
+      const owner = String(
+        t?.assignee || t?.assignee_email || t?.user_email || 'unassigned'
+      )
+        .trim()
+        .toLowerCase();
+      openAssigneeCounts.set(owner, (openAssigneeCounts.get(owner) || 0) + 1);
+    }
+  }
+
+  const progress =
+    totalTasks > 0
+      ? Math.round((completedTasks / totalTasks) * 100)
+      : normalizeProgress(project?.progress, 0);
+
+  let score = 100;
+  const factors = [];
+
+  if (totalTasks > 0 && completedTasks === 0 && progress === 0) {
+    score -= 10;
+    factors.push({ key: 'no_progress', label: 'No completed tasks yet', delta: -10 });
+  }
+
+  if (overdueTasks > 0) {
+    const penalty = Math.min(35, overdueTasks * 10);
+    score -= penalty;
+    factors.push({
+      key: 'overdue',
+      label: `${overdueTasks} overdue task${overdueTasks > 1 ? 's' : ''}`,
+      delta: -penalty,
+    });
+  }
+
+  if (blockedTasks > 0) {
+    const penalty = Math.min(30, blockedTasks * 12);
+    score -= penalty;
+    factors.push({
+      key: 'blocked',
+      label: `${blockedTasks} blocked task${blockedTasks > 1 ? 's' : ''}`,
+      delta: -penalty,
+    });
+  }
+
+  const rawDeadline = project?.deadline ?? null;
+  if (rawDeadline) {
+    const dueMs = new Date(rawDeadline).getTime();
+    if (Number.isFinite(dueMs)) {
+      const daysLeft = Math.ceil((dueMs - nowMs) / (1000 * 60 * 60 * 24));
+      if (daysLeft < 0 && progress < 100) {
+        score -= 25;
+        factors.push({
+          key: 'deadline_passed',
+          label: `Deadline passed ${Math.abs(daysLeft)}d ago`,
+          delta: -25,
+        });
+      } else if (daysLeft <= 7 && progress < 70) {
+        score -= 15;
+        factors.push({
+          key: 'deadline_tight',
+          label: `Due in ${daysLeft}d with ${progress}% progress`,
+          delta: -15,
+        });
+      }
+    }
+  }
+
+  const openTasksCount = totalTasks - completedTasks;
+  if (openTasksCount >= 3 && openAssigneeCounts.size > 0) {
+    const maxLoad = Math.max(...openAssigneeCounts.values());
+    if (maxLoad / openTasksCount > 0.7) {
+      score -= 10;
+      factors.push({
+        key: 'workload_skew',
+        label: 'Open tasks heavily concentrated on one member',
+        delta: -10,
+      });
+    }
+  }
+
+  const finalScore = Math.max(0, Math.min(100, Math.round(score)));
+  const status =
+    finalScore >= 75 ? 'Healthy' : finalScore >= 45 ? 'At Risk' : 'Critical';
+
+  return {
+    score: finalScore,
+    status,
+    progress,
+    metrics: {
+      totalTasks,
+      completedTasks,
+      blockedTasks,
+      overdueTasks,
+    },
+    factors,
+  };
+}
+
+async function fetchTasksByProjectIds(req, projectIds = []) {
+  const uniqueIds = Array.from(
+    new Set(projectIds.map((id) => String(id || '').trim()).filter(Boolean))
+  );
+  const grouped = new Map(uniqueIds.map((id) => [id, []]));
+  if (uniqueIds.length === 0) return grouped;
+
+  if (!hasDatabasePool(req)) {
+    const store = getMemoryTasksMap(req);
+    for (const task of store.values()) {
+      const pid = String(task?.projectId ?? task?.project_id ?? '').trim();
+      if (grouped.has(pid)) {
+        grouped.get(pid).push(task);
+      }
+    }
+    return grouped;
+  }
+
+  try {
+    const res = await pool.query(
+      `SELECT id, project_id, status, due_date, assignee
+       FROM tasks
+       WHERE project_id::text = ANY($1::text[])`,
+      [uniqueIds]
+    );
+    for (const row of res.rows || []) {
+      const pid = String(row.project_id || '').trim();
+      if (grouped.has(pid)) {
+        grouped.get(pid).push(row);
+      }
+    }
+  } catch (err) {
+    if (err?.code !== '42P01' && err?.code !== '42703') {
+      throw err;
+    }
+  }
+
+  return grouped;
+}
+
+function mapProjectRow(row, fallbackWorkspaceId = 'ws-default', tasks = []) {
   if (!row) return null;
   const payload = row.data && typeof row.data === 'object' ? row.data : {};
 
-  return {
+  const project = {
     id: row.id,
     workspaceId:
       row.workspace_id ??
@@ -182,6 +345,9 @@ function mapProjectRow(row, fallbackWorkspaceId = 'ws-default') {
     createdAt: row.created_at ?? row.createdAt ?? payload.createdAt ?? null,
     updatedAt: row.updated_at ?? row.updatedAt ?? payload.updatedAt ?? null,
   };
+
+  project.health = computeProjectHealth(project, tasks);
+  return project;
 }
 
 function mapPgProjectError(res, err, fallbackMessage) {
@@ -201,13 +367,16 @@ function mapPgProjectError(res, err, fallbackMessage) {
 export async function listProjects(req, res) {
   try {
     const workspaceId = getRequestedWorkspaceId(req);
-    let items;
+    let rawRows;
 
     if (!hasDatabasePool(req)) {
       const store = getMemoryProjectsMap(req);
-      items = Array.from(store.values())
-        .map((row) => mapProjectRow(row, workspaceId))
-        .filter((p) => String(p.workspaceId) === String(workspaceId));
+      rawRows = Array.from(store.values()).filter(
+        (row) =>
+          String(
+            row?.workspaceId ?? row?.workspace_id ?? workspaceId
+          ) === String(workspaceId)
+      );
     } else {
       const isMember = await verifyWorkspaceMembership(req, pool, workspaceId);
       if (!isMember) {
@@ -220,8 +389,16 @@ export async function listProjects(req, res) {
          ORDER BY updated_at DESC NULLS LAST, id DESC`,
         [workspaceId]
       );
-      items = result.rows.map((row) => mapProjectRow(row, workspaceId));
+      rawRows = result.rows;
     }
+
+    const tasksByProject = await fetchTasksByProjectIds(
+      req,
+      rawRows.map((r) => r?.id)
+    );
+    const items = rawRows.map((row) =>
+      mapProjectRow(row, workspaceId, tasksByProject.get(String(row?.id)) || [])
+    );
 
     return sendList(req, res, items, {
       message: 'Projects fetched',
@@ -249,10 +426,19 @@ export async function getProject(req, res) {
     if (!hasDatabasePool(req)) {
       const store = getMemoryProjectsMap(req);
       const raw = store.get(req.params.id);
-      const project = mapProjectRow(raw, workspaceId);
-      if (!project || String(project.workspaceId) !== String(workspaceId)) {
+      if (
+        !raw ||
+        String(raw?.workspaceId ?? raw?.workspace_id ?? workspaceId) !==
+          String(workspaceId)
+      ) {
         return fail(res, 404, 'Project not found');
       }
+      const tasksByProject = await fetchTasksByProjectIds(req, [raw.id]);
+      const project = mapProjectRow(
+        raw,
+        workspaceId,
+        tasksByProject.get(String(raw.id)) || []
+      );
       return ok(res, 'Project fetched', project);
     }
 
@@ -265,8 +451,15 @@ export async function getProject(req, res) {
       `SELECT * FROM projects WHERE id = $1 AND workspace_id = $2 LIMIT 1`,
       [req.params.id, workspaceId]
     );
-    const project = mapProjectRow(result.rows[0], workspaceId);
-    if (!project) return fail(res, 404, 'Project not found');
+    const row = result.rows[0];
+    if (!row) return fail(res, 404, 'Project not found');
+
+    const tasksByProject = await fetchTasksByProjectIds(req, [row.id]);
+    const project = mapProjectRow(
+      row,
+      workspaceId,
+      tasksByProject.get(String(row.id)) || []
+    );
     return ok(res, 'Project fetched', project);
   } catch (err) {
     return mapPgProjectError(res, err, 'Failed to fetch project');
@@ -357,9 +550,15 @@ export async function saveProject(req, res) {
         }
       }
 
+      const tasksByProject = await fetchTasksByProjectIds(req, [projectId]);
+      const withHealth = {
+        ...project,
+        health: computeProjectHealth(project, tasksByProject.get(projectId) || []),
+      };
+
       return id
-        ? ok(res, 'Project updated', project)
-        : ok(res, 'Project created', project, 201);
+        ? ok(res, 'Project updated', withHealth)
+        : ok(res, 'Project created', withHealth, 201);
     } catch (err) {
       return fail(res, 500, err?.message || 'Failed to save project');
     }
@@ -494,7 +693,12 @@ export async function saveProject(req, res) {
     }
 
     await client.query('COMMIT');
-    const mapped = mapProjectRow(savedRow, workspaceId);
+    const tasksByProject = await fetchTasksByProjectIds(req, [savedRow?.id]);
+    const mapped = mapProjectRow(
+      savedRow,
+      workspaceId,
+      tasksByProject.get(String(savedRow?.id)) || []
+    );
     mapped.category = project.category;
     mapped.lead = project.lead;
     mapped.progress = normalizeProgress(savedRow?.progress, project.progress);

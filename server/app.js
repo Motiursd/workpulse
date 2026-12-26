@@ -6,6 +6,8 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import { OAuth2Client } from 'google-auth-library';
+import integrationRoutes from './routes/integrationRoutes.js';
+
 import { query } from './db.js';
 import { runTransaction } from './tx.js';
 import { ensureWorkpulseSchema } from './workpulse-db.js';
@@ -345,7 +347,9 @@ export function createApp(clientUrl, options = {}) {
   const apiLimiter = createApiLimiter();
   const writeLimiter = createWriteLimiter();
 
-  app.use('/api/auth', authLimiter);
+  app.use('/api/auth', authLimiter); 
+  app.use('/api/integrations', integrationRoutes);
+
   app.use('/auth', authLimiter);
   app.use('/api', apiLimiter);
 

@@ -86,7 +86,7 @@ function mapFallbackResults(req, workspaceId, q, types, limit) {
 
   if (types.has('member') && canReadTeam && req.app?.locals?.team instanceof Map) {
     for (const [id, m] of req.app.locals.team.entries()) {
-      const ws = m?.workspaceId ?? m?.workspace_id ?? null;
+      const ws = m?.workspaceId ?? m?.workspace_id ?? 'ws-default';
       if (String(ws) !== String(workspaceId)) continue;
       const name = String(m?.name || '');
       const email = String(m?.email || '');
@@ -110,10 +110,11 @@ async function safeSearch(label, sql, params) {
     const res = await query(sql, params);
     return { rows: res.rows || [], failed: false };
   } catch (err) {
-    if (err?.code !== '42P01' && process.env.NODE_ENV !== 'test') {
+    const isSchemaMissing = err?.code === '42P01' || err?.code === '42703';
+    if (!isSchemaMissing && process.env.NODE_ENV !== 'test') {
       console.warn(`[Search:${label}] Query failed:`, err?.message || err);
     }
-    return { rows: [], failed: err?.code !== '42P01' };
+    return { rows: [], failed: !isSchemaMissing };
   }
 }
 
@@ -165,14 +166,15 @@ router.get(
         types.has('task')
           ? safeSearch(
               'tasks',
-              `SELECT id, title, status, project_id
-               FROM tasks
-               WHERE workspace_id::text = $1::text
+              `SELECT t.id, t.title, t.status, t.project_id
+               FROM tasks t
+               INNER JOIN projects p ON p.id = t.project_id
+               WHERE p.workspace_id::text = $1::text
                  AND (
-                   title ILIKE $2 ESCAPE '\\'
-                   OR COALESCE(description, '') ILIKE $2 ESCAPE '\\'
+                   t.title ILIKE $2 ESCAPE '\\'
+                   OR COALESCE(t.description, '') ILIKE $2 ESCAPE '\\'
                  )
-               ORDER BY updated_at DESC NULLS LAST, id DESC
+               ORDER BY t.updated_at DESC NULLS LAST, t.id DESC
                LIMIT $3`,
               [workspaceId, pattern, perTypeLimit]
             )
