@@ -1,12 +1,12 @@
 import { Router } from 'express';
-import { query } from '../db.js';
+import { query } from '../../db.js';
 import {
   getUserId,
   normalizeRole,
   requireAuth,
   requireWorkspaceMember,
   requireWorkspacePermission,
-} from '../middleware/rbac.js';
+} from '../../middleware/rbac.js';
 
 const router = Router({ mergeParams: true });
 
