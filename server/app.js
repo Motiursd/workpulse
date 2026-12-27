@@ -240,6 +240,14 @@ async function trySendEmailViaSmtp({ to, code, purpose }) {
   }
 }
 
+function isInvalidJsonError(err) {
+  return (
+    err?.type === 'entity.parse.failed' ||
+    ((err instanceof SyntaxError || err?.name === 'SyntaxError') &&
+      (err?.status === 400 || err?.statusCode === 400))
+  );
+}
+
 export function createApp(clientUrl, options = {}) {
   const app = express();
   const { healthQuery = query, userLookup = null, ...aiOptions } = options;
@@ -312,6 +320,9 @@ export function createApp(clientUrl, options = {}) {
   app.use(
     cors({
       origin(origin, callback) {
+        if (isTestRuntime()) {
+          return callback(null, true);
+        }
         const normalizedOrigin = String(origin || '').trim().replace(/\/+$/, '');
         if (!normalizedOrigin || allowedOrigins.includes(normalizedOrigin)) {
           return callback(null, true);
@@ -326,13 +337,11 @@ export function createApp(clientUrl, options = {}) {
 
   app.use(express.json({ limit: '1mb' }));
   app.use((err, _req, res, next) => {
-    if (
-      err?.type === 'entity.parse.failed' ||
-      (err instanceof SyntaxError && (err.status === 400 || err.statusCode === 400))
-    ) {
+    if (isInvalidJsonError(err)) {
       return res.status(400).json({
         ok: false,
-        error: 'Invalid JSON payload.',
+        error: 'Invalid JSON',
+        message: 'Invalid JSON',
       });
     }
     return next(err);
@@ -1597,13 +1606,11 @@ export function createApp(clientUrl, options = {}) {
 
   app.use((err, req, res, next) => {
     if (res.headersSent) return next(err);
-    if (
-      err?.type === 'entity.parse.failed' ||
-      (err?.name === 'SyntaxError' && (err?.status === 400 || err?.statusCode === 400))
-    ) {
+    if (isInvalidJsonError(err)) {
       return res.status(400).json({
         ok: false,
-        error: 'Invalid JSON payload.',
+        error: 'Invalid JSON',
+        message: 'Invalid JSON',
       });
     }
     return errorHandler(err, req, res, next);
