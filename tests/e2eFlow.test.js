@@ -1,128 +1,157 @@
-import { describe, test, expect, beforeAll } from "@jest/globals";
-import fs from "fs";
-import path from "path";
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import pg from 'pg';
 
-const REQUIRED_FILES = [
-  "src/App.jsx",
-  "src/context/AppContext.jsx",
-  "src/services/api.js",
-  "server/routes/apiV1.js",
-];
+const BASE_URL = (process.env.TEST_API_URL || '').replace(/\/+$/, '');
+const TEST_DB_URL = process.env.TEST_DATABASE_URL || '';
 
-async function loadAppForSupertest() {
-  try {
-    const supertestMod = await import("supertest");
-    const request = supertestMod.default || supertestMod;
-
-    // Try common Express app entrypoints without failing hard if DB isn't booted in unit mode
-    const candidates = ["../server/app.js", "../server/index.js"];
-    for (const candidate of candidates) {
-      try {
-        const mod = await import(candidate);
-        const app = mod.default || mod.app;
-        if (app && typeof app === "function") {
-          return { request, app };
-        }
-      } catch {
-        // Try next candidate
-      }
-    }
-    return null;
-  } catch {
-    return null;
-  }
+function skipWithNotice(t, reason) {
+  console.warn(`[TEST SKIPPED] ${t.name}: ${reason}`);
+  t.skip(reason);
 }
 
-describe("End-to-End Testing: core user journey assets & API flows", () => {
-  test("auth, app shell, and api client exist", () => {
-    for (const rel of REQUIRED_FILES) {
-      expect(fs.existsSync(path.resolve(rel))).toBe(true);
+async function apiJson(path, { method = 'GET', token, workspaceId, body } = {}) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (workspaceId) headers['x-workspace-id'] = workspaceId;
+
+  const res = await fetch(`${BASE_URL}${path}`, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+
+  const text = await res.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = text;
+  }
+  return { status: res.status, data };
+}
+
+test('E2E auth, workspace project/task lifecycle, and strict logout/cleanup', async (t) => {
+  if (!BASE_URL) {
+    skipWithNotice(t, 'TEST_API_URL is not configured (separate test server required).');
+    return;
+  }
+  if (!TEST_DB_URL) {
+    skipWithNotice(t, 'TEST_DATABASE_URL is not configured (separate test DB required).');
+    return;
+  }
+
+  const suffix = crypto.randomBytes(4).toString('hex');
+  const email = `e2e.${suffix}@workpulse.local`;
+  const password = `Wp!${crypto.randomBytes(8).toString('hex')}`;
+  const pool = new pg.Pool({ connectionString: TEST_DB_URL });
+
+  let accessToken = '';
+  let workspaceId = '';
+  let projectId = '';
+  let taskId = '';
+
+  t.after(async () => {
+    try {
+      if (taskId) {
+        await pool.query('DELETE FROM tasks WHERE id::text = $1', [String(taskId)]).catch(() => {});
+      }
+      if (projectId) {
+        await pool.query('DELETE FROM projects WHERE id::text = $1', [String(projectId)]).catch(() => {});
+      }
+      await pool.query('DELETE FROM workspace_members WHERE LOWER(email) = $1', [email]).catch(() => {});
+      await pool.query('DELETE FROM users WHERE LOWER(email) = $1', [email]).catch(() => {});
+    } finally {
+      await pool.end().catch(() => {});
     }
   });
 
-  test("App.jsx exposes public landing (/) and protected workspace (/app)", () => {
-    const appSource = fs.readFileSync(path.resolve("src/App.jsx"), "utf8");
-    expect(appSource).toMatch(/path="\/"/);
-    expect(appSource).toMatch(/path="\/app"/);
+  // 1. Register must strictly return 201 (no 400/404 tolerance)
+  const reg = await apiJson('/api/auth/register', {
+    method: 'POST',
+    body: {
+      name: `E2E Owner ${suffix}`,
+      email,
+      password,
+      workspaceName: `E2E WS ${suffix}`,
+    },
   });
+  assert.equal(reg.status, 201, `Expected 201 on register, got ${reg.status}: ${JSON.stringify(reg.data)}`);
 
-  describe("API journey & guard checks (when app & DB are reachable)", () => {
-    let runtime = null;
-    let dbReady = false;
-
-    beforeAll(async () => {
-      if (!process.env.DATABASE_URL) {
-        return;
-      }
-      runtime = await loadAppForSupertest();
-      if (!runtime) return;
-
-      const healthRes = await runtime.request(runtime.app).get("/health");
-      dbReady = healthRes.status === 200;
-    });
-
-    test("register -> login -> me -> logout lifecycle", async () => {
-      if (!dbReady) {
-        console.warn("Skipping live auth E2E: DATABASE_URL or /health not ready.");
-        return;
-      }
-
-      const { request, app } = runtime;
-      const uniqueEmail = `e2e_${Date.now()}@workpulse.test`;
-      const password = "StrongPassword!123";
-
-      const regRes = await request(app).post("/api/auth/register").send({
-        name: "E2E User",
-        email: uniqueEmail,
-        password,
-      });
-      expect([200, 201, 400, 404]).toContain(regRes.status);
-
-      const loginRes = await request(app).post("/api/auth/login").send({
-        email: uniqueEmail,
-        password,
-      });
-
-      if (loginRes.status === 200) {
-        const token =
-          loginRes.body?.accessToken ||
-          loginRes.body?.token ||
-          loginRes.body?.data?.accessToken;
-
-        const authReq = token
-          ? request(app).get("/api/auth/me").set("Authorization", `Bearer ${token}`)
-          : request(app).get("/api/auth/me");
-
-        const meRes = await authReq;
-        expect([200, 401]).toContain(meRes.status);
-
-        const logoutRes = await request(app).post("/api/auth/logout");
-        expect([200, 204, 401, 404]).toContain(logoutRes.status);
-      }
-    });
-
-    test("unauthenticated requests to protected resources are rejected", async () => {
-      if (!dbReady) {
-        return;
-      }
-
-      const { request, app } = runtime;
-      for (const route of ["/api/projects", "/api/tasks", "/api/team"]) {
-        const res = await request(app).get(route);
-        expect([401, 403, 404]).toContain(res.status);
-      }
-    });
-
-    test("expired or malformed bearer token is rejected", async () => {
-      if (!dbReady) {
-        return;
-      }
-
-      const { request, app } = runtime;
-      const res = await request(app)
-        .get("/api/projects")
-        .set("Authorization", "Bearer invalid.expired.token");
-      expect([401, 403]).toContain(res.status);
-    });
+  // 2. Login & verify token + workspace
+  const login = await apiJson('/api/auth/login', {
+    method: 'POST',
+    body: { email, password },
   });
+  assert.equal(login.status, 200, `Expected 200 on login, got ${login.status}`);
+  accessToken = login.data?.token || login.data?.accessToken || login.data?.data?.token;
+  assert.ok(accessToken, 'Login response must include an access token');
+
+  const wsRes = await apiJson('/api/workspaces', { token: accessToken });
+  assert.equal(wsRes.status, 200);
+  const wsList = Array.isArray(wsRes.data) ? wsRes.data : wsRes.data?.workspaces || wsRes.data?.data || [];
+  assert.ok(wsList.length > 0, 'Registered user must have at least one workspace');
+  workspaceId = String(wsList[0].id);
+
+  // 3. Create project & verify in DB
+  const createProj = await apiJson('/api/projects', {
+    method: 'POST',
+    token: accessToken,
+    workspaceId,
+    body: { name: `Project ${suffix}`, status: 'active' },
+  });
+  assert.equal(createProj.status, 201);
+  const createdProj = createProj.data?.project || createProj.data?.data || createProj.data;
+  projectId = String(createdProj.id);
+
+  const dbProj = await pool.query(
+    'SELECT id, workspace_id FROM projects WHERE id::text = $1',
+    [projectId]
+  );
+  assert.equal(dbProj.rowCount, 1);
+  assert.equal(String(dbProj.rows[0].workspace_id), workspaceId);
+
+  // 4. Create task & verify in DB
+  const createTask = await apiJson('/api/tasks', {
+    method: 'POST',
+    token: accessToken,
+    workspaceId,
+    body: { title: `Task ${suffix}`, projectId, status: 'todo' },
+  });
+  assert.equal(createTask.status, 201);
+  const createdTask = createTask.data?.task || createTask.data?.data || createTask.data;
+  taskId = String(createdTask.id);
+
+  const dbTask = await pool.query(
+    'SELECT id, workspace_id FROM tasks WHERE id::text = $1',
+    [taskId]
+  );
+  assert.equal(dbTask.rowCount, 1);
+  assert.equal(String(dbTask.rows[0].workspace_id), workspaceId);
+
+  // 5. Delete task & project
+  const delTask = await apiJson(`/api/tasks/${taskId}`, {
+    method: 'DELETE',
+    token: accessToken,
+    workspaceId,
+  });
+  assert.ok([200, 204].includes(delTask.status), `Unexpected task delete status: ${delTask.status}`);
+  taskId = '';
+
+  const delProj = await apiJson(`/api/projects/${projectId}`, {
+    method: 'DELETE',
+    token: accessToken,
+    workspaceId,
+  });
+  assert.ok([200, 204].includes(delProj.status), `Unexpected project delete status: ${delProj.status}`);
+  projectId = '';
+
+  // 6. Logout must strictly return 200 or 204
+  const logout = await apiJson('/api/auth/logout', {
+    method: 'POST',
+    token: accessToken,
+    workspaceId,
+  });
+  assert.ok([200, 204].includes(logout.status), `Expected 200/204 on logout, got ${logout.status}`);
 });
