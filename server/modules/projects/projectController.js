@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { ok, fail } from '../management.js';
-import { sendList } from '../listQuery.js';
-import { pool } from '../db.js';
+import { ok, fail } from '../../management.js';
+import { sendList } from '../../listQuery.js';
+import { pool } from '../../db.js';
 
 const fallbackProjectsStore = new Map();
 const fallbackTasksStore = new Map();

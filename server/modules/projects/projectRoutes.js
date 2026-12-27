@@ -4,21 +4,21 @@ import {
   date,
   text,
   validate,
-} from '../management.js';
+} from '../../management.js';
 
 import {
   listProjects,
   getProject,
   saveProject,
   deleteProject,
-} from '../controllers/projectController.js';
+} from './projectController.js';
 
 import {
   requireAuth,
   requireAdmin,
   requireWorkspaceMember,
   filterItemsForUser,
-} from '../middleware/rbac.js';
+} from '../../middleware/rbac.js';
 
 const router = Router();
 

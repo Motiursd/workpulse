@@ -9,7 +9,7 @@ import { OAuth2Client } from 'google-auth-library';
 import { query } from './db.js';
 import { runTransaction } from './tx.js';
 import { ensureWorkpulseSchema } from './workpulse-db.js';
-import projectRoutes from './routes/projectRoutes.js';
+import projectRoutes from './modules/projects/projectRoutes.js';
 import taskRoutes from './routes/taskRoutes.js';
 import teamRoutes from './routes/teamRoutes.js';
 import notificationRoutes from './routes/notificationRoutes.js';
