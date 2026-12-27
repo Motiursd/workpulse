@@ -1,4 +1,4 @@
-﻿import React from "react";
+﻿import React, { useEffect, useState } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 
 import { ThemeProvider } from "./context/ThemeContext";
@@ -30,20 +30,32 @@ function PublicOnlyRoute({ children }) {
 }
 
 function WorkspaceShell({ children }) {
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") {
+        setMobileNavOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   return (
-    <div
-      className="app-layout"
-      style={{ display: "flex", flexDirection: "column" }}
-    >
-      <Navbar />
+    <div className="app-layout" style={{ display: "flex", flexDirection: "column" }}>
+      <Navbar
+        mobileNavOpen={mobileNavOpen}
+        onToggleMobileNav={() => setMobileNavOpen((prev) => !prev)}
+      />
 
       <div className="main-layout" style={{ flex: 1, minHeight: 0 }}>
-        <Sidebar />
+        <Sidebar
+          mobileOpen={mobileNavOpen}
+          onCloseMobileNav={() => setMobileNavOpen(false)}
+        />
 
-        <main
-          className="main-content"
-          style={{ backgroundColor: "#f8fafc" }}
-        >
+        <main className="main-content" id="main-content" tabIndex={-1}>
           {children}
         </main>
       </div>
@@ -65,8 +77,8 @@ function App() {
       <ToastProvider>
         <AuthProvider>
           <AppProvider>
-            <BrowserRouter>
-              <ErrorBoundary>
+            <ErrorBoundary>
+              <BrowserRouter>
                 <Routes>
                   {/* Public SaaS Landing Page */}
                   <Route path="/" element={<LandingPage />} />
@@ -158,8 +170,8 @@ function App() {
 
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>
-              </ErrorBoundary>
-            </BrowserRouter>
+              </BrowserRouter>
+            </ErrorBoundary>
           </AppProvider>
         </AuthProvider>
       </ToastProvider>

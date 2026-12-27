@@ -17,9 +17,17 @@ function getInitialTheme() {
 }
 
 export function ThemeProvider({ children }) {
-  const [theme, setTheme] = useState(getInitialTheme);
+  const [theme, setThemeState] = useState(getInitialTheme);
+
+  const setTheme = useCallback((nextTheme) => {
+    setThemeState((prev) => {
+      const resolved = typeof nextTheme === 'function' ? nextTheme(prev) : nextTheme;
+      return resolved === 'dark' || resolved === 'light' ? resolved : prev;
+    });
+  }, []);
 
   useEffect(() => {
+    if (typeof document === 'undefined') return;
     const root = document.documentElement;
     root.setAttribute('data-theme', theme);
     root.classList.toggle('dark', theme === 'dark');
@@ -31,11 +39,13 @@ export function ThemeProvider({ children }) {
   }, [theme]);
 
   const toggleTheme = useCallback(() => {
-    setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
+    setThemeState((prev) => (prev === 'light' ? 'dark' : 'light'));
   }, []);
 
   return (
-    <ThemeContext.Provider value={{ theme, setTheme, toggleTheme, isDark: theme === 'dark' }}>
+    <ThemeContext.Provider
+      value={{ theme, setTheme, toggleTheme, isDark: theme === 'dark' }}
+    >
       {children}
     </ThemeContext.Provider>
   );

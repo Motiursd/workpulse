@@ -144,14 +144,19 @@ function resolveWorkspaceCandidate(req) {
 
 function isTestDbFallbackError(err) {
   if (process.env.NODE_ENV !== 'test') return false;
-  const code = String(err?.code || '');
+  const code = String(err?.code || '').toUpperCase();
   const msg = String(err?.message || '').toLowerCase();
   return (
     code === '28P01' ||
     code === '3D000' ||
     code === 'ECONNREFUSED' ||
+    code === 'ENOTFOUND' ||
+    code === 'EAI_AGAIN' ||
+    code === 'ENETUNREACH' ||
+    code === 'ETIMEDOUT' ||
     msg.includes('database_url is not configured') ||
-    msg.includes('password authentication failed')
+    msg.includes('password authentication failed') ||
+    msg.includes('getaddrinfo enotfound')
   );
 }
 

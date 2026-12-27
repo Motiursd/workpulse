@@ -15,9 +15,9 @@ body {
 }
 
 body {
-  font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  background-color: #f5f7fb;
-  color: #1e293b;
+  font-family: var(--font-sans);
+  background-color: var(--bg-app);
+  color: var(--text-primary);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
@@ -112,7 +112,7 @@ table {
 .dashboard-header h1 {
   font-size: clamp(1.375rem, 2.2vw, 1.75rem);
   font-weight: 700;
-  color: #0f172a;
+  color: var(--text-primary);
   margin: 0 0 4px 0;
   line-height: 1.25;
   overflow-wrap: anywhere;
@@ -120,7 +120,7 @@ table {
 
 .dashboard .dashboard-heading__text p,
 .dashboard-subtitle {
-  color: #64748b;
+  color: var(--text-muted);
   font-size: 14px;
   margin: 0;
   overflow-wrap: anywhere;
@@ -139,11 +139,11 @@ table {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  background-color: #2563eb;
+  background-color: var(--brand-primary);
   color: #ffffff;
   border: none;
   padding: 10px 16px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   text-decoration: none;
   font-size: 14px;
   font-weight: 600;
@@ -154,18 +154,18 @@ table {
 
 .create-project-btn:hover,
 .btn-primary:hover {
-  background-color: #1d4ed8;
+  background-color: var(--brand-primary-hover);
 }
 
 .btn-secondary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background-color: #ffffff;
-  color: #334155;
-  border: 1px solid #cbd5e1;
+  background-color: var(--bg-surface);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-strong);
   padding: 10px 16px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   text-decoration: none;
   font-size: 14px;
   font-weight: 600;
@@ -175,7 +175,8 @@ table {
 }
 
 .btn-secondary:hover {
-  background-color: #f8fafc;
+  background-color: var(--bg-app);
+  color: var(--text-primary);
 }
 
 /* Stats Grid */
@@ -188,15 +189,15 @@ table {
 }
 
 .stat-card {
-  background-color: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
   padding: 20px;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  box-shadow: var(--shadow-sm);
 }
 
 .stat-card__label,
@@ -204,7 +205,7 @@ table {
 .stat-card h3 {
   font-size: 13px;
   font-weight: 500;
-  color: #64748b;
+  color: var(--text-muted);
   margin: 0;
 }
 
@@ -213,30 +214,30 @@ table {
 .stat-card h2 {
   font-size: clamp(1.5rem, 2.5vw, 1.875rem);
   font-weight: 700;
-  color: #2563eb;
+  color: var(--brand-primary);
   margin: 0;
   line-height: 1.2;
 }
 
 .stat-blue .stat-value {
-  color: #2563eb;
+  color: var(--brand-primary);
 }
 
 .stat-indigo .stat-value {
-  color: #4f46e5;
+  color: #6366f1;
 }
 
 .stat-green .stat-value {
-  color: #16a34a;
+  color: var(--success);
 }
 
 .stat-amber .stat-value {
-  color: #d97706;
+  color: var(--warning);
 }
 
 .stat-trend {
   font-size: 12px;
-  color: #64748b;
+  color: var(--text-muted);
   margin: 0;
 }
 
@@ -249,12 +250,12 @@ table {
 
 .recent-projects,
 .dashboard-card {
-  background-color: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
   padding: 20px;
   min-width: 0;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  box-shadow: var(--shadow-sm);
 }
 
 .section-heading,
@@ -266,21 +267,21 @@ table {
   gap: 12px;
   margin-bottom: 16px;
   padding-bottom: 12px;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--bg-subtle);
 }
 
 .section-heading h2,
 .card-header h3 {
   font-size: 16px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--text-primary);
   margin: 0;
 }
 
 .view-all-link {
   font-size: 13px;
   font-weight: 600;
-  color: #2563eb;
+  color: var(--brand-primary);
   text-decoration: none;
 }
 
@@ -301,9 +302,9 @@ table {
   align-items: center;
   gap: 16px;
   padding: 14px;
-  border: 1px solid #f1f5f9;
-  border-radius: 10px;
-  background-color: #f8fafc;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-app);
   min-width: 0;
 }
 
@@ -316,14 +317,14 @@ table {
 .project-info h4 {
   font-size: 15px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--text-primary);
   margin: 0 0 4px 0;
   overflow-wrap: anywhere;
 }
 
 .project-info p {
   font-size: 12px;
-  color: #64748b;
+  color: var(--text-muted);
   margin: 0;
   overflow-wrap: anywhere;
 }
@@ -345,7 +346,7 @@ table {
   margin-bottom: 6px;
   font-size: 12px;
   font-weight: 600;
-  color: #334155;
+  color: var(--text-secondary);
 }
 
 .status-badge {
@@ -356,20 +357,20 @@ table {
 }
 
 .status-progress {
-  background-color: #dbeafe;
-  color: #1d4ed8;
+  background-color: color-mix(in srgb, var(--brand-primary) 14%, transparent);
+  color: var(--brand-primary);
 }
 
 .status-completed {
-  background-color: #dcfce7;
-  color: #15803d;
+  background-color: color-mix(in srgb, var(--success) 16%, transparent);
+  color: var(--success);
 }
 
 .progress-bar,
 .progress-bar-bg {
   width: 100%;
   height: 8px;
-  background-color: #e2e8f0;
+  background-color: var(--border-subtle);
   border-radius: 999px;
   overflow: hidden;
 }
@@ -377,17 +378,17 @@ table {
 .progress-fill,
 .progress-bar-fill {
   height: 100%;
-  background-color: #2563eb;
+  background-color: var(--brand-primary);
   border-radius: 999px;
   transition: width 0.25s ease;
 }
 
 .fill-blue {
-  background-color: #2563eb;
+  background-color: var(--brand-primary);
 }
 
 .fill-green {
-  background-color: #16a34a;
+  background-color: var(--success);
 }
 
 /* Activity Feed */
@@ -408,7 +409,7 @@ table {
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background-color: #2563eb;
+  background-color: var(--brand-primary);
   margin-top: 5px;
   flex-shrink: 0;
 }
@@ -420,14 +421,14 @@ table {
 
 .activity-content p {
   font-size: 13px;
-  color: #334155;
+  color: var(--text-secondary);
   margin: 0 0 2px 0;
   overflow-wrap: anywhere;
 }
 
 .activity-content span {
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--text-muted);
 }
 
 /* Tablet Breakpoints */
