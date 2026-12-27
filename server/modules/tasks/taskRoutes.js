@@ -4,21 +4,21 @@ import {
   date,
   text,
   validate,
-} from '../management.js';
+} from '../../management.js';
 
 import {
   listTasks,
   getTask,
   saveTask,
   deleteTask,
-} from '../controllers/taskController.js';
+} from '../../controllers/taskController.js';
 
 import {
   requireAuth,
   requireAdmin,
   requireWorkspaceMember,
   filterItemsForUser,
-} from '../middleware/rbac.js';
+} from '../../middleware/rbac.js';
 
 import taskCommentRoutes from './taskCommentRoutes.js';
 import taskAttachmentRoutes from './taskAttachmentRoutes.js';

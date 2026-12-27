@@ -10,7 +10,7 @@ import { query } from './db.js';
 import { runTransaction } from './tx.js';
 import { ensureWorkpulseSchema } from './workpulse-db.js';
 import projectRoutes from './modules/projects/projectRoutes.js';
-import taskRoutes from './routes/taskRoutes.js';
+import taskRoutes from './modules/tasks/taskRoutes.js';
 import teamRoutes from './routes/teamRoutes.js';
 import notificationRoutes from './routes/notificationRoutes.js';
 import calendarRoutes from './routes/calendarRoutes.js';

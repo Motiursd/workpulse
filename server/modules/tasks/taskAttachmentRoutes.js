@@ -1,14 +1,14 @@
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
-import { ok, fail, text, validate } from '../management.js';
-import { pool } from '../db.js';
+import { ok, fail, text, validate } from '../../management.js';
+import { pool } from '../../db.js';
 import {
   assertObjectAccess,
   getUserId,
   requireAuth,
   requireWorkspaceMember,
   requireWorkspacePermission,
-} from '../middleware/rbac.js';
+} from '../../middleware/rbac.js';
 
 const router = Router({ mergeParams: true });
 
