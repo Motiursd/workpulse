@@ -7,7 +7,7 @@ import {
   sha256,
   timingSafeEqualStr,
 } from '../services/securityStore.js';
-import { getUserId, normalizeRole, requireAuth } from '../middleware/rbac.js';
+import { getUserId, normalizeRole, requireAuth } from '../../middleware/rbac.js';
 
 const router = Router({ mergeParams: true });
 
