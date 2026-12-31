@@ -2,15 +2,33 @@ import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
+import { useTheme } from "../context/ThemeContext";
 import AIAssistantModal from "./AIAssistantModal";
 import NotificationCenter from "./NotificationCenter";
 import "../styles/navbar.css";
 
-function Navbar() {
+function Navbar({ mobileNavOpen = false, onToggleMobileNav }) {
   const [aiOpen, setAiOpen] = useState(false);
   const { user, isAuthenticated, authLoading, logout } = useAuth();
   const { showToast } = useToast();
+  const theme = useTheme();
   const navigate = useNavigate();
+
+  const isDark =
+    theme?.theme === "dark" ||
+    theme?.isDark ||
+    (typeof document !== "undefined" &&
+      document.documentElement.classList.contains("dark"));
+
+  const handleToggleTheme = () => {
+    if (typeof theme?.toggleTheme === "function") {
+      theme.toggleTheme();
+      return;
+    }
+    if (typeof theme?.setTheme === "function") {
+      theme.setTheme(isDark ? "light" : "dark");
+    }
+  };
 
   const handleLogout = async () => {
     await logout();
@@ -18,41 +36,76 @@ function Navbar() {
     navigate("/login", { replace: true });
   };
 
+  const actionBtnBase = {
+    padding: "6px 12px",
+    borderRadius: "var(--radius-md)",
+    fontWeight: 600,
+    fontSize: "13px",
+    textDecoration: "none",
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: "6px",
+    cursor: "pointer",
+  };
+
   return (
     <>
       <header className="navbar">
-        <Link
-          to="/"
-          style={{
-            textDecoration: "none",
-            color: "inherit",
-          }}
-        >
-          <h2 style={{ margin: 0 }}>WorkPulse</h2>
-        </Link>
+        <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+          {typeof onToggleMobileNav === "function" && (
+            <button
+              type="button"
+              onClick={onToggleMobileNav}
+              aria-expanded={mobileNavOpen}
+              aria-label="Toggle navigation menu"
+              style={{
+                ...actionBtnBase,
+                border: "1px solid var(--border-strong)",
+                backgroundColor: "var(--bg-subtle)",
+                color: "var(--text-primary)",
+              }}
+            >
+              {mobileNavOpen ? "✕" : "☰"}
+            </button>
+          )}
 
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "10px",
-            flexWrap: "wrap",
-          }}
-        >
+          <Link
+            to="/"
+            style={{
+              textDecoration: "none",
+              color: "inherit",
+            }}
+          >
+            <h2 style={{ margin: 0 }}>WorkPulse</h2>
+          </Link>
+        </div>
+
+        <div className="navbar-right">
           {isAuthenticated && <NotificationCenter />}
+
+          <button
+            type="button"
+            onClick={handleToggleTheme}
+            aria-label="Toggle dark or light theme"
+            style={{
+              ...actionBtnBase,
+              border: "1px solid var(--border-strong)",
+              backgroundColor: "var(--bg-subtle)",
+              color: "var(--text-primary)",
+            }}
+          >
+            {isDark ? "Light" : "Dark"}
+          </button>
 
           <button
             type="button"
             onClick={() => setAiOpen(true)}
             style={{
-              padding: "6px 12px",
-              borderRadius: "8px",
+              ...actionBtnBase,
               border: "none",
-              backgroundColor: "#2563eb",
+              backgroundColor: "var(--brand-primary)",
               color: "#ffffff",
-              fontWeight: 600,
-              fontSize: "13px",
-              cursor: "pointer",
             }}
           >
             AI Assistant
@@ -64,10 +117,10 @@ function Navbar() {
                 style={{
                   fontSize: "13px",
                   fontWeight: 600,
-                  color: "#0f172a",
+                  color: "var(--text-primary)",
                   padding: "5px 10px",
-                  borderRadius: "8px",
-                  backgroundColor: "#f1f5f9",
+                  borderRadius: "var(--radius-md)",
+                  backgroundColor: "var(--bg-subtle)",
                 }}
               >
                 {user.name || user.email || "Signed In"}
@@ -78,13 +131,10 @@ function Navbar() {
                 onClick={handleLogout}
                 disabled={authLoading}
                 style={{
-                  padding: "6px 12px",
-                  borderRadius: "8px",
-                  border: "1px solid #fecaca",
-                  backgroundColor: "#fef2f2",
-                  color: "#dc2626",
-                  fontWeight: 600,
-                  fontSize: "13px",
+                  ...actionBtnBase,
+                  border: "1px solid color-mix(in srgb, var(--danger) 40%, transparent)",
+                  backgroundColor: "color-mix(in srgb, var(--danger) 10%, transparent)",
+                  color: "var(--danger)",
                   cursor: authLoading ? "not-allowed" : "pointer",
                 }}
               >
@@ -96,14 +146,10 @@ function Navbar() {
               <Link
                 to="/login"
                 style={{
-                  padding: "6px 12px",
-                  borderRadius: "8px",
-                  border: "1px solid #cbd5e1",
-                  backgroundColor: "#ffffff",
-                  color: "#0f172a",
-                  fontWeight: 600,
-                  fontSize: "13px",
-                  textDecoration: "none",
+                  ...actionBtnBase,
+                  border: "1px solid var(--border-strong)",
+                  backgroundColor: "var(--bg-surface)",
+                  color: "var(--text-primary)",
                 }}
               >
                 Login
@@ -112,14 +158,10 @@ function Navbar() {
               <Link
                 to="/register"
                 style={{
-                  padding: "6px 12px",
-                  borderRadius: "8px",
+                  ...actionBtnBase,
                   border: "none",
-                  backgroundColor: "#0f172a",
+                  backgroundColor: "var(--brand-primary)",
                   color: "#ffffff",
-                  fontWeight: 600,
-                  fontSize: "13px",
-                  textDecoration: "none",
                 }}
               >
                 Register

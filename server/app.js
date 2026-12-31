@@ -6,6 +6,8 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import { OAuth2Client } from 'google-auth-library';
+import integrationRoutes from './routes/integrationRoutes.js';
+
 import { query } from './db.js';
 import { runTransaction } from './tx.js';
 import { ensureWorkpulseSchema } from './workpulse-db.js';
@@ -15,7 +17,6 @@ import teamRoutes from './routes/teamRoutes.js';
 import notificationRoutes from './routes/notificationRoutes.js';
 import calendarRoutes from './routes/calendarRoutes.js';
 import searchRoutes from './routes/searchRoutes.js';
-import { jsonError } from './management.js';
 import { apiNotFound, errorHandler } from './middleware/http.js';
 import {
   createAuthLimiter,
@@ -292,19 +293,29 @@ export function createApp(clientUrl, options = {}) {
 
   const allowedOrigins = String(
     process.env.CORS_ORIGINS ||
-      'https://workpulse-app-2026.onrender.com,https://workpulse-wq7q.onrender.com,http://localhost:5173,http://localhost:5174,http://localhost:5175,http://127.0.0.1:5173'
+      'https://workpulse-app-2026.onrender.com,https://workpulse-wq7q.onrender.com,http://localhost:5000,http://127.0.0.1:5000,http://localhost:5173,http://localhost:5174,http://localhost:5175,http://127.0.0.1:5173'
   )
     .split(',')
-    .map((o) => o.trim())
+    .map((o) => o.trim().replace(/\/+$/, ''))
     .filter(Boolean);
-  if (clientUrl && !allowedOrigins.includes(clientUrl)) {
-    allowedOrigins.push(clientUrl);
+
+  for (const localOrigin of ['http://localhost:5000', 'http://127.0.0.1:5000']) {
+    if (!allowedOrigins.includes(localOrigin)) {
+      allowedOrigins.push(localOrigin);
+    }
+  }
+  if (clientUrl) {
+    const normalizedClientUrl = String(clientUrl).trim().replace(/\/+$/, '');
+    if (normalizedClientUrl && !allowedOrigins.includes(normalizedClientUrl)) {
+      allowedOrigins.push(normalizedClientUrl);
+    }
   }
 
   app.use(
     cors({
       origin(origin, callback) {
-        if (!origin || allowedOrigins.includes(origin)) {
+        const normalizedOrigin = String(origin || '').trim().replace(/\/+$/, '');
+        if (!normalizedOrigin || allowedOrigins.includes(normalizedOrigin)) {
           return callback(null, true);
         }
         const err = new Error(`Origin ${origin} is not allowed by CORS policy.`);
@@ -316,6 +327,18 @@ export function createApp(clientUrl, options = {}) {
   );
 
   app.use(express.json({ limit: '1mb' }));
+  app.use((err, _req, res, next) => {
+    if (
+      err?.type === 'entity.parse.failed' ||
+      (err instanceof SyntaxError && (err.status === 400 || err.statusCode === 400))
+    ) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Invalid JSON payload.',
+      });
+    }
+    return next(err);
+  });
   app.use(express.urlencoded({ extended: true }));
   app.use(sanitizePayload);
   app.use(verifySameOriginForCookieAuth(allowedOrigins));
@@ -324,7 +347,9 @@ export function createApp(clientUrl, options = {}) {
   const apiLimiter = createApiLimiter();
   const writeLimiter = createWriteLimiter();
 
-  app.use('/api/auth', authLimiter);
+  app.use('/api/auth', authLimiter); 
+  app.use('/api/integrations', integrationRoutes);
+
   app.use('/auth', authLimiter);
   app.use('/api', apiLimiter);
 
@@ -374,13 +399,59 @@ export function createApp(clientUrl, options = {}) {
     }
   }
 
+  async function loadUserWorkspaceIds(userId, email) {
+    const normalizedEmail = normalizeEmail(email);
+    if (!userId && !normalizedEmail) return [];
+    try {
+      const res = await query(
+        `SELECT workspace_id
+         FROM workspace_members
+         WHERE (
+           ($1::text IS NOT NULL AND user_id::text = $1::text)
+           OR ($2::text IS NOT NULL AND LOWER(email) = $2::text)
+         )
+           AND COALESCE(status, 'active') IN ('active', 'Active')`,
+        [userId ? String(userId) : null, normalizedEmail || null]
+      );
+      return Array.from(
+        new Set(res.rows.map((r) => String(r.workspace_id)).filter(Boolean))
+      );
+    } catch (err) {
+      if (err?.code === '42P01') return [];
+      return [];
+    }
+  }
+
+  async function ensureDefaultWorkspaceMembership(userId, email, role = 'member') {
+    const workspaceId = String(process.env.DEFAULT_WORKSPACE_ID || 'ws-default');
+    const normalizedEmail = normalizeEmail(email);
+    try {
+      await query(
+        `INSERT INTO workspace_members (workspace_id, user_id, email, role, status)
+         VALUES ($1, $2, $3, $4, 'active')
+         ON CONFLICT DO NOTHING`,
+        [workspaceId, userId, normalizedEmail, role]
+      );
+    } catch (err) {
+      if (err?.code !== '42P01' && !isTestRuntime()) {
+        console.warn('[WorkspaceMembership] Seed skipped:', err?.message || err);
+      }
+    }
+  }
+
   async function issueAuthSession(userRow) {
     const role = resolveRole(userRow.email, userRow.role);
+    const workspaceIds = await loadUserWorkspaceIds(userRow.id, userRow.email);
+    const defaultWorkspaceId =
+      workspaceIds[0] || String(process.env.DEFAULT_WORKSPACE_ID || 'ws-default');
+
     const safeUser = {
       id: userRow.id,
       name: userRow.name || formatNameFromEmail(userRow.email),
       email: normalizeEmail(userRow.email),
       role,
+      workspaceId: defaultWorkspaceId,
+      workspaceIds,
       avatar: userRow.avatar || '',
       provider: userRow.provider || 'email',
       emailVerified: Boolean(
@@ -389,7 +460,12 @@ export function createApp(clientUrl, options = {}) {
     };
 
     const accessToken = signToken(
-      { sub: safeUser.id, email: safeUser.email, role: safeUser.role },
+      {
+        sub: safeUser.id,
+        email: safeUser.email,
+        role: safeUser.role,
+        workspaceId: safeUser.workspaceId,
+      },
       JWT_SECRET,
       60 * 60 * 24
     );
@@ -439,6 +515,8 @@ export function createApp(clientUrl, options = {}) {
             name: 'Test Admin',
             email: 'admin@workpulse.local',
             role: 'admin',
+            workspaceId: 'ws-default',
+            workspaceIds: ['ws-default'],
             provider: 'test',
             emailVerified: true,
           };
@@ -457,16 +535,27 @@ export function createApp(clientUrl, options = {}) {
       if (typeof userLookup === 'function') {
         const mockedUser = await userLookup(decoded, req);
         if (mockedUser) {
+          const role = resolveRole(
+            mockedUser.email || '',
+            mockedUser.role || 'admin'
+          );
+          const workspaceIds = Array.isArray(mockedUser.workspaceIds)
+            ? mockedUser.workspaceIds.map(String)
+            : await loadUserWorkspaceIds(mockedUser.id, mockedUser.email);
+          const workspaceId =
+            mockedUser.workspaceId ||
+            decoded.workspaceId ||
+            workspaceIds[0] ||
+            'ws-default';
           req.user = {
             id: mockedUser.id,
             name:
               mockedUser.name ||
               formatNameFromEmail(mockedUser.email || 'user@example.test'),
             email: normalizeEmail(mockedUser.email || 'user@example.test'),
-            role: resolveRole(
-              mockedUser.email || '',
-              mockedUser.role || 'admin'
-            ),
+            role,
+            workspaceId,
+            workspaceIds,
             avatar: mockedUser.avatar || '',
             provider: mockedUser.provider || 'email',
             emailVerified: Boolean(
@@ -481,9 +570,9 @@ export function createApp(clientUrl, options = {}) {
       const res = await query(
         `SELECT id, name, email, role, avatar, provider, email_verified
          FROM users
-         WHERE id = $1
+         WHERE id::text = $1::text
          LIMIT 1`,
-        [decoded.sub]
+        [String(decoded.sub)]
       );
 
       if (!res.rows[0]) {
@@ -492,11 +581,20 @@ export function createApp(clientUrl, options = {}) {
       }
 
       const u = res.rows[0];
+      const role = resolveRole(u.email, u.role);
+      const workspaceIds = await loadUserWorkspaceIds(u.id, u.email);
+      const workspaceId =
+        decoded.workspaceId ||
+        workspaceIds[0] ||
+        String(process.env.DEFAULT_WORKSPACE_ID || 'ws-default');
+
       req.user = {
         id: u.id,
         name: u.name,
         email: u.email,
-        role: resolveRole(u.email, u.role),
+        role,
+        workspaceId,
+        workspaceIds,
         avatar: u.avatar || '',
         provider: u.provider || 'email',
         emailVerified: Boolean(u.email_verified),
@@ -509,6 +607,38 @@ export function createApp(clientUrl, options = {}) {
     }
   }
 
+  function attachWorkspaceContext(req, _res, next) {
+    if (!req.user) {
+      req.workspaceId = null;
+      req.workspaceMismatch = false;
+      return next();
+    }
+
+    const headerWs = String(req.headers['x-workspace-id'] || '').trim();
+    const fallbackWs =
+      req.user.workspaceId ||
+      req.user.workspaceIds?.[0] ||
+      (isTestRuntime() ? 'ws-default' : null);
+
+    const resolvedWs = headerWs || fallbackWs || null;
+    req.workspaceId = resolvedWs;
+
+    const role = String(req.user.role || '').toLowerCase();
+    const isGlobalAdmin = role === 'super_admin' || role === 'platform_admin';
+    const allowedWs = Array.isArray(req.user.workspaceIds)
+      ? req.user.workspaceIds.map(String)
+      : [];
+
+    req.workspaceMismatch = Boolean(
+      headerWs &&
+        !isGlobalAdmin &&
+        allowedWs.length > 0 &&
+        !allowedWs.includes(headerWs)
+    );
+
+    return next();
+  }
+
   function requireAuth(req, res, next) {
     if (!req.user && isTestRuntime() && req.headers['x-test-no-auth'] !== '1') {
       req.user = {
@@ -516,12 +646,20 @@ export function createApp(clientUrl, options = {}) {
         name: 'Test Admin',
         email: 'admin@workpulse.local',
         role: 'admin',
+        workspaceId: 'ws-default',
+        workspaceIds: ['ws-default'],
         provider: 'test',
         emailVerified: true,
       };
+      req.workspaceId = req.headers['x-workspace-id']
+        ? String(req.headers['x-workspace-id']).trim()
+        : 'ws-default';
     }
     if (!req.user) {
       return res.status(401).json({ error: 'Authentication required' });
+    }
+    if (req.workspaceMismatch) {
+      return res.status(403).json({ error: 'Forbidden for this workspace' });
     }
     return next();
   }
@@ -571,34 +709,6 @@ export function createApp(clientUrl, options = {}) {
       });
     }
   }
-
-  app.get('/health', handleHealth);
-  app.get('/api/health', handleHealth);
-
-  app.get('/version', handleVersion);
-  app.get('/api/version', handleVersion);
-
-  app.get('/api/openapi.json', (_req, res) => {
-    return res.json(buildOpenApiSpec());
-  });
-
-  app.get('/api/docs', (_req, res) => {
-    res.type('html').send(`<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <title>WorkPulse API Docs</title>
-    <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css" />
-  </head>
-  <body>
-    <div id="swagger-ui"></div>
-    <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
-    <script>
-      window.ui = SwaggerUIBundle({ url: '/api/openapi.json', dom_id: '#swagger-ui' });
-    </script>
-  </body>
-</html>`);
-  });
 
   async function handleSendOtp(req, res) {
     try {
@@ -826,13 +936,14 @@ export function createApp(clientUrl, options = {}) {
         [email, hashToken(code), MAX_OTP_ATTEMPTS, RESET_TTL_MINUTES]
       );
 
-      recordAuditLog({
+      await recordAuditLog(req, {
         actorId: existingUser.id,
         actorEmail: existingUser.email,
         action: 'auth.forgot_password',
         resourceType: 'user',
         resourceId: existingUser.id,
       });
+
       return res.json({
         ok: true,
         expiresInSeconds: RESET_TTL_MINUTES * 60,
@@ -917,13 +1028,14 @@ export function createApp(clientUrl, options = {}) {
         return res.status(404).json({ error: 'Account not found.' });
       }
 
-      recordAuditLog({
+      await recordAuditLog(req, {
         actorId: updatedId,
         actorEmail: email,
         action: 'auth.reset_password',
         resourceType: 'user',
         resourceId: updatedId,
       });
+
       return res.json({
         ok: true,
         message: 'Password updated. Please sign in again.',
@@ -977,7 +1089,8 @@ export function createApp(clientUrl, options = {}) {
       );
       const otpRecord = otpRes.rows[0];
       const otpVerified = Boolean(
-        otpRecord?.verified && Date.now() <= new Date(otpRecord.expires_at).getTime()
+        otpRecord?.verified &&
+          Date.now() <= new Date(otpRecord.expires_at).getTime()
       );
 
       if (!otpVerified) {
@@ -997,16 +1110,19 @@ export function createApp(clientUrl, options = {}) {
         [id, name, email, passwordHash, role]
       );
 
+      await ensureDefaultWorkspaceMembership(id, email, role);
       await query(`DELETE FROM auth_otps WHERE email = $1`, [email]);
       const session = await issueAuthSession(insertRes.rows[0]);
       setRefreshCookie(res, session.refreshToken);
-      recordAuditLog({
+
+      await recordAuditLog(req, {
         actorId: session.user.id,
         actorEmail: session.user.email,
         action: 'auth.register',
         resourceType: 'user',
         resourceId: session.user.id,
       });
+
       return res.status(201).json({ ok: true, ...session });
     } catch (err) {
       console.error('[POST /api/auth/register]', err);
@@ -1056,15 +1172,22 @@ export function createApp(clientUrl, options = {}) {
           .json({ error: 'Invalid email or password. Please try again.' });
       }
 
+      await ensureDefaultWorkspaceMembership(
+        userRow.id,
+        userRow.email,
+        resolveRole(userRow.email, userRow.role)
+      );
       const session = await issueAuthSession(userRow);
       setRefreshCookie(res, session.refreshToken);
-      recordAuditLog({
+
+      await recordAuditLog(req, {
         actorId: session.user.id,
         actorEmail: session.user.email,
         action: 'auth.login',
         resourceType: 'user',
         resourceId: session.user.id,
       });
+
       return res.json({ ok: true, ...session });
     } catch (err) {
       console.error('[POST /api/auth/login]', err);
@@ -1135,6 +1258,7 @@ export function createApp(clientUrl, options = {}) {
           [name, avatar, role, emailVerified, userRow.id]
         );
         userRow = updatedRes.rows[0];
+        await ensureDefaultWorkspaceMembership(userRow.id, email, role);
       } else {
         const role = resolveRole(email, 'member');
         const id = `google-${payload?.sub || crypto.randomUUID()}`;
@@ -1145,17 +1269,20 @@ export function createApp(clientUrl, options = {}) {
           [id, name, email, role, avatar, emailVerified]
         );
         userRow = insertedRes.rows[0];
+        await ensureDefaultWorkspaceMembership(userRow.id, email, role);
       }
 
       const session = await issueAuthSession(userRow);
       setRefreshCookie(res, session.refreshToken);
-      recordAuditLog({
+
+      await recordAuditLog(req, {
         actorId: session.user.id,
         actorEmail: session.user.email,
         action: 'auth.google_login',
         resourceType: 'user',
         resourceId: session.user.id,
       });
+
       return res.json({ ok: true, ...session });
     } catch (err) {
       console.error('[POST /api/auth/google]', err);
@@ -1169,7 +1296,7 @@ export function createApp(clientUrl, options = {}) {
 
   async function handleRefreshToken(req, res) {
     try {
-      const cookies = parseCookies(req);
+      const cookies = parseCookies(req.headers.cookie || '');
       const refreshToken = String(
         req.body?.refreshToken || cookies.wp_refresh_token || ''
       ).trim();
@@ -1188,9 +1315,9 @@ export function createApp(clientUrl, options = {}) {
       const found = await query(
         `SELECT id, name, email, role, avatar, provider, email_verified, refresh_token
          FROM users
-         WHERE id = $1
+         WHERE id::text = $1::text
          LIMIT 1`,
-        [decoded.sub]
+        [String(decoded.sub)]
       );
 
       const userRow = found.rows[0];
@@ -1221,7 +1348,7 @@ export function createApp(clientUrl, options = {}) {
 
   async function handleLogout(req, res) {
     try {
-      const cookies = parseCookies(req);
+      const cookies = parseCookies(req.headers.cookie || '');
       const refreshToken = String(
         req.body?.refreshToken || cookies.wp_refresh_token || ''
       ).trim();
@@ -1259,7 +1386,7 @@ export function createApp(clientUrl, options = {}) {
         ]);
       }
 
-      recordAuditLog({
+      await recordAuditLog(req, {
         actorId: decodedAccess?.sub || decodedRefresh?.sub || null,
         actorEmail: decodedAccess?.email || decodedRefresh?.email || null,
         action: 'auth.logout',
@@ -1276,41 +1403,71 @@ export function createApp(clientUrl, options = {}) {
     if (!req.user) {
       return res.status(401).json({ error: 'Not authenticated' });
     }
+    if (req.workspaceMismatch) {
+      return res.status(403).json({ error: 'Forbidden for this workspace' });
+    }
     return res.json({ ok: true, user: req.user });
   }
 
+  app.get('/health', handleHealth);
+  app.get('/api/health', handleHealth);
+  app.get('/version', handleVersion);
+  app.get('/api/version', handleVersion);
+
+  app.get('/api/openapi.json', (_req, res) => {
+    return res.json(buildOpenApiSpec({ version: appVersion }));
+  });
+
+  app.get('/api/docs', (_req, res) => {
+    res.type('html').send(`<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>WorkPulse API Docs</title>
+    <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css" />
+  </head>
+  <body>
+    <div id="swagger-ui"></div>
+    <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+    <script>
+      window.ui = SwaggerUIBundle({ url: '/api/openapi.json', dom_id: '#swagger-ui' });
+    </script>
+  </body>
+</html>`);
+  });
+
   app.post('/api/auth/send-otp', handleSendOtp);
   app.post('/auth/send-otp', handleSendOtp);
-
   app.post('/api/auth/verify-otp', handleVerifyOtp);
   app.post('/auth/verify-otp', handleVerifyOtp);
-
   app.post('/api/auth/forgot-password', handleForgotPassword);
   app.post('/auth/forgot-password', handleForgotPassword);
-
   app.post('/api/auth/reset-password', handleResetPassword);
   app.post('/auth/reset-password', handleResetPassword);
-
   app.post('/api/auth/register', handleRegister);
   app.post('/auth/register', handleRegister);
-
   app.post('/api/auth/login', handleLogin);
   app.post('/auth/login', handleLogin);
-
   app.post('/api/auth/google', handleGoogleAuth);
   app.post('/auth/google', handleGoogleAuth);
-
   app.post('/api/auth/refresh', handleRefreshToken);
   app.post('/auth/refresh', handleRefreshToken);
-
   app.post('/api/auth/logout', handleLogout);
   app.post('/auth/logout', handleLogout);
 
-  app.use('/api', attachUser);
-  app.use('/auth', attachUser);
+  app.use('/api', attachUser, attachWorkspaceContext);
+  app.use('/auth', attachUser, attachWorkspaceContext);
 
   app.get('/api/auth/me', handleGetMe);
   app.get('/auth/me', handleGetMe);
+
+  app.get('/api/monitoring', requireAuth, (req, res) => {
+    const role = String(req.user?.role || '').toLowerCase();
+    if (role !== 'admin' && role !== 'owner') {
+      return res.status(403).json({ error: 'Admin access required.' });
+    }
+    return res.json(getMonitoringSnapshot());
+  });
 
   app.use('/api/projects', writeLimiter, projectRoutes);
   app.use('/api/tasks', writeLimiter, taskRoutes);
@@ -1356,11 +1513,8 @@ export function createApp(clientUrl, options = {}) {
     }
   }
 
-  app.post('/api/live/heartbeat', (req, res) => {
+  app.post('/api/live/heartbeat', requireAuth, (req, res) => {
     const u = req.user;
-    if (!u) {
-      return res.status(401).json({ error: 'Unauthorized' });
-    }
     const id = String(u.id || u.userId || u.email || '');
     livePresence.set(id, {
       lastSeen: Date.now(),
@@ -1375,17 +1529,11 @@ export function createApp(clientUrl, options = {}) {
     return res.json({ ok: true, ...getOnlineUsersSnapshot() });
   });
 
-  app.get('/api/live/online-users', (req, res) => {
-    if (!req.user) {
-      return res.status(401).json({ error: 'Unauthorized' });
-    }
+  app.get('/api/live/online-users', requireAuth, (_req, res) => {
     return res.json(getOnlineUsersSnapshot());
   });
 
-  app.get('/api/live/stream', (req, res) => {
-    if (!req.user) {
-      return res.status(401).json({ error: 'Unauthorized' });
-    }
+  app.get('/api/live/stream', requireAuth, (req, res) => {
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
@@ -1414,7 +1562,7 @@ export function createApp(clientUrl, options = {}) {
     });
   });
 
-  app.use('/api/v1', (_req, res, next) => {
+  app.use('/api/v1', attachUser, attachWorkspaceContext, (_req, res, next) => {
     res.setHeader('X-API-Version', '1.0.0');
     return next();
   });
@@ -1451,7 +1599,19 @@ export function createApp(clientUrl, options = {}) {
     });
   }
 
-  app.use(jsonError, errorHandler);
+  app.use((err, req, res, next) => {
+    if (res.headersSent) return next(err);
+    if (
+      err?.type === 'entity.parse.failed' ||
+      (err?.name === 'SyntaxError' && (err?.status === 400 || err?.statusCode === 400))
+    ) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Invalid JSON payload.',
+      });
+    }
+    return errorHandler(err, req, res, next);
+  });
 
   return app;
 }

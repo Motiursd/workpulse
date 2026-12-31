@@ -7,19 +7,19 @@
   min-height: 70px;
   width: 100%;
   max-width: 100%;
-  background: #ffffff;
+  background: var(--bg-surface);
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px 20px;
   padding: 12px 24px;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .navbar h2 {
   font-size: clamp(1.125rem, 2vw, 1.5rem);
-  color: #2563eb;
+  color: var(--brand-primary);
   font-weight: 700;
   margin: 0;
   line-height: 1.2;
@@ -41,20 +41,26 @@
   max-width: 100%;
   min-width: 0;
   padding: 10px 14px;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
   outline: none;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
+.navbar-right input::placeholder {
+  color: var(--text-muted);
+}
+
 .navbar-right input:focus {
-  border-color: #2563eb;
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+  border-color: var(--brand-primary);
+  box-shadow: var(--focus-ring);
 }
 
 .navbar-right span {
   font-size: 14px;
-  color: #475569;
+  color: var(--text-secondary);
   min-width: 0;
   overflow-wrap: anywhere;
 }
