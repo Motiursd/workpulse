@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
-import { ok, fail, text, validate } from '../management.js';
+import { ok, fail, text, validate } from '../validation.js';
 import { pool } from '../db.js';
 import { requireAuth } from '../middleware/rbac.js';
 

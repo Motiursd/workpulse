@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
-import { ok, fail } from '../management.js';
+import { ok, fail } from '../validation.js';
 import { pool } from '../db.js';
 import {
   getUserId,

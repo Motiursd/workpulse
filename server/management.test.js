@@ -1,37 +1,79 @@
-import test, { beforeEach } from 'node:test';
+import test, { before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import request from 'supertest';
 import { createApp } from './app.js';
-import { pool } from './db.js';
+import { pool, closePool } from './db.js';
 
 const P = '/api/projects';
 const T = '/api/tasks';
 
+const DEFAULT_WORKSPACE_ID = process.env.TEST_WORKSPACE_ID || 'ws-default';
+const DEFAULT_TEST_HEADERS = Object.freeze({
+  'x-workspace-id': DEFAULT_WORKSPACE_ID,
+  'x-test-user-id': 'test-admin',
+  'x-test-user-role': 'admin',
+});
+
 const client = (headers = {}) => {
   const agent = request(createApp('http://localhost:5173'));
+  const mergedHeaders = {
+    ...DEFAULT_TEST_HEADERS,
+    ...headers,
+  };
+
+  const applyHeaders = (req) => {
+    for (const [k, v] of Object.entries(mergedHeaders)) {
+      if (v !== undefined && v !== null && v !== '') {
+        req.set(k, String(v));
+      }
+    }
+    return req;
+  };
+
   return {
-    get: (url) => {
-      const req = agent.get(url);
-      for (const [k, v] of Object.entries(headers)) req.set(k, v);
-      return req;
-    },
-    post: (url) => {
-      const req = agent.post(url);
-      for (const [k, v] of Object.entries(headers)) req.set(k, v);
-      return req;
-    },
-    patch: (url) => {
-      const req = agent.patch(url);
-      for (const [k, v] of Object.entries(headers)) req.set(k, v);
-      return req;
-    },
-    delete: (url) => {
-      const req = agent.delete(url);
-      for (const [k, v] of Object.entries(headers)) req.set(k, v);
-      return req;
-    },
+    get: (url) => applyHeaders(agent.get(url)),
+    post: (url) => applyHeaders(agent.post(url)),
+    patch: (url) => applyHeaders(agent.patch(url)),
+    put: (url) => applyHeaders(agent.put(url)),
+    delete: (url) => applyHeaders(agent.delete(url)),
   };
 };
+
+async function ensureTestWorkspaceSeed() {
+  if (!pool || typeof pool.query !== 'function') return;
+
+  try {
+    await pool.query(
+      `INSERT INTO workspaces (id, name)
+       VALUES ($1, $2)
+       ON CONFLICT (id) DO NOTHING`,
+      [DEFAULT_WORKSPACE_ID, 'Default Test Workspace']
+    );
+  } catch {
+    // Skip if workspaces table is absent or uses a different schema
+  }
+
+  try {
+    await pool.query(
+      `INSERT INTO workspace_members (workspace_id, user_id, email, role, status)
+       VALUES ($1, $2, $3, $4, 'active')
+       ON CONFLICT DO NOTHING`,
+      [DEFAULT_WORKSPACE_ID, 'test-admin', 'test-admin@workpulse.local', 'admin']
+    );
+  } catch {
+    // Fallback for schemas without email/status columns
+    try {
+      await pool.query(
+        `INSERT INTO workspace_members (workspace_id, user_id, role)
+         VALUES ($1, $2, $3)
+         ON CONFLICT DO NOTHING`,
+        [DEFAULT_WORKSPACE_ID, 'test-admin', 'admin']
+      );
+    } catch {
+      // Skip if memory/mock pool or different schema is active
+    }
+  }
+}
 
 async function resetManagementTables() {
   if (!pool || typeof pool.query !== 'function') return;
@@ -40,19 +82,30 @@ async function resetManagementTables() {
   } catch {
     // Fallback if memory/mock pool is active
   }
+  await ensureTestWorkspaceSeed();
 }
 
 async function makeProject(api, name = 'WorkPulse', extra = {}) {
   const res = await api
     .post(P)
-    .send({ name, ...extra })
+    .send({ workspaceId: DEFAULT_WORKSPACE_ID, name, ...extra })
     .expect(201);
 
   return res.body?.data?.id ?? res.body?.id;
 }
 
+before(async () => {
+  await ensureTestWorkspaceSeed();
+});
+
 beforeEach(async () => {
   await resetManagementTables();
+});
+
+after(async () => {
+  if (typeof closePool === 'function') {
+    await closePool().catch(() => {});
+  }
 });
 
 test('Projects CRUD and partial updates', async () => {
@@ -80,7 +133,7 @@ test('Tasks CRUD and filtering', async () => {
 
   const created = await api
     .post(T)
-    .send({ title: 'Test API', projectId })
+    .send({ workspaceId: DEFAULT_WORKSPACE_ID, title: 'Test API', projectId })
     .expect(201);
 
   const taskId = created.body?.data?.id ?? created.body?.id;
@@ -90,7 +143,7 @@ test('Tasks CRUD and filtering', async () => {
 
   const completedList = await api
     .get(T)
-    .query({ projectId, status: 'Completed' })
+    .query({ workspaceId: DEFAULT_WORKSPACE_ID, projectId, status: 'Completed' })
     .expect(200);
 
   const items = Array.isArray(completedList.body?.data)
@@ -98,7 +151,9 @@ test('Tasks CRUD and filtering', async () => {
     : [];
   assert.ok(items.some((t) => t.title === 'Test API'));
 
-  const todoList = await api.get(`${T}?status=Todo`).expect(200);
+  const todoList = await api
+    .get(`${T}?workspaceId=${encodeURIComponent(DEFAULT_WORKSPACE_ID)}&status=Todo`)
+    .expect(200);
   const todoItems = Array.isArray(todoList.body?.data) ? todoList.body.data : [];
   assert.equal(todoItems.length, 0);
 
@@ -109,9 +164,15 @@ test('Tasks CRUD and filtering', async () => {
 test('Invalid input and missing projects', async () => {
   const api = client();
 
-  await api.post(P).send({ name: '   ' }).expect(400);
-  await api.post(P).send({ name: 'Demo', progress: 101 }).expect(400);
-  await api.post(T).send({ title: 'Orphan', projectId: 'missing' }).expect(404);
+  await api.post(P).send({ workspaceId: DEFAULT_WORKSPACE_ID, name: '   ' }).expect(400);
+  await api
+    .post(P)
+    .send({ workspaceId: DEFAULT_WORKSPACE_ID, name: 'Demo', progress: 101 })
+    .expect(400);
+  await api
+    .post(T)
+    .send({ workspaceId: DEFAULT_WORKSPACE_ID, title: 'Orphan', projectId: 'missing' })
+    .expect(404);
   await api.patch(`${P}/unknown`).send({}).expect(400);
 
   await api
@@ -128,8 +189,14 @@ test('Rename and delete affect only linked tasks', async () => {
   const first = await makeProject(api, 'First');
   const second = await makeProject(api, 'Second');
 
-  await api.post(T).send({ title: 'A', project: 'First' }).expect(201);
-  await api.post(T).send({ title: 'B', projectId: second }).expect(201);
+  await api
+    .post(T)
+    .send({ workspaceId: DEFAULT_WORKSPACE_ID, title: 'A', project: 'First' })
+    .expect(201);
+  await api
+    .post(T)
+    .send({ workspaceId: DEFAULT_WORKSPACE_ID, title: 'B', projectId: second })
+    .expect(201);
 
   await api.patch(`${P}/${first}`).send({ name: 'Renamed' }).expect(200);
 

@@ -3,10 +3,10 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import express from 'express';
+import { pool, closePool, query } from './db.js';
 import cors from 'cors';
 import helmet from 'helmet';
 import { OAuth2Client } from 'google-auth-library';
-import { query } from './db.js';
 import { runTransaction } from './tx.js';
 import { ensureWorkpulseSchema } from './workpulse-db.js';
 import projectRoutes from './routes/projectRoutes.js';
@@ -320,16 +320,11 @@ export function createApp(clientUrl, options = {}) {
   app.use(
     cors({
       origin(origin, callback) {
-        if (isTestRuntime()) {
-          return callback(null, true);
-        }
         const normalizedOrigin = String(origin || '').trim().replace(/\/+$/, '');
         if (!normalizedOrigin || allowedOrigins.includes(normalizedOrigin)) {
           return callback(null, true);
         }
-        const err = new Error(`Origin ${origin} is not allowed by CORS policy.`);
-        err.status = 403;
-        return callback(err);
+        return callback(null, false);
       },
       credentials: true,
     })

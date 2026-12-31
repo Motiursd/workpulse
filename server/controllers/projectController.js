@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ok, fail } from '../management.js';
+import { ok, fail } from '../validation.js';
 import { sendList } from '../listQuery.js';
 import { pool } from '../db.js';
 
@@ -365,8 +365,9 @@ export async function saveProject(req, res) {
     }
   }
 
-  const client = await pool.connect();
+  let client;
   try {
+    client = await pool.connect();
     await client.query('BEGIN');
 
     const isMember = await verifyWorkspaceMembership(req, client, workspaceId);
@@ -502,7 +503,9 @@ export async function saveProject(req, res) {
       ? ok(res, 'Project updated', mapped)
       : ok(res, 'Project created', mapped, 201);
   } catch (err) {
-    await client.query('ROLLBACK').catch(() => {});
+    if (client) {
+      await client.query('ROLLBACK').catch(() => {});
+    }
     console.error('[saveProject ERROR]', {
       code: err?.code,
       message: err?.message,
@@ -511,7 +514,9 @@ export async function saveProject(req, res) {
     });
     return mapPgProjectError(res, err, 'Failed to save project');
   } finally {
-    client.release();
+    if (client) {
+      client.release();
+    }
   }
 }
 

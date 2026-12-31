@@ -1,96 +1,181 @@
-import { validatePayload } from '../src/services/serverSupport.js';
+import { Router } from 'express';
+import { query } from './db.js';
+import {
+  requireAuth,
+  requireWorkspaceMember,
+  requireWorkspacePermission,
+} from './middleware/rbac.js';
+import { ok, fail, validate, text } from './validation.js';
 
-export function ok(res, message, data, status = 200) {
-  return res.status(status).json({
-    success: true,
-    message,
-    data,
-  });
-}
+const router = Router();
 
-export function fail(res, status, message) {
-  return res.status(status).json({
-    success: false,
-    message,
-    data: null,
-  });
-}
+function resolveWorkspaceId(req) {
+  const headerWs = req.headers?.['x-workspace-id']
+    ? String(req.headers['x-workspace-id']).trim()
+    : '';
+  const queryWs = req.query?.workspaceId
+    ? String(req.query.workspaceId).trim()
+    : '';
+  const bodyWs = req.body?.workspaceId ?? req.body?.workspace_id ?? '';
+  const bodyWsTrimmed = String(bodyWs || '').trim();
 
-export const text = (max) => (value) =>
-  typeof value === 'string' && value.length <= max;
-
-export function date(value) {
-  if (typeof value !== 'string') {
-    return false;
-  }
-
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!match) {
-    return false;
-  }
-
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-
-  if (month < 1 || month > 12 || day < 1 || day > 31) {
-    return false;
-  }
-
-  const utcDate = new Date(Date.UTC(year, month - 1, day));
-  return (
-    utcDate.getUTCFullYear() === year &&
-    utcDate.getUTCMonth() === month - 1 &&
-    utcDate.getUTCDate() === day
-  );
-}
-
-export function validate(rules, required) {
-  return (req, res, next) => {
-    const body = req.body;
-
+  if (req.workspaceId) {
+    const verified = String(req.workspaceId).trim();
     if (
-      !body ||
-      typeof body !== 'object' ||
-      Array.isArray(body) ||
-      Object.keys(body).length === 0
+      (headerWs && headerWs !== verified) ||
+      (queryWs && queryWs !== verified) ||
+      (bodyWsTrimmed && bodyWsTrimmed !== verified)
     ) {
-      return fail(res, 400, 'Send a non-empty JSON object');
+      return { conflict: true, workspaceId: null };
     }
-
-    for (const key of Object.keys(body)) {
-      if (!Object.hasOwn(rules, key)) {
-        return fail(res, 400, 'Unknown field: ' + key);
-      }
-
-      if (typeof body[key] === 'string') {
-        body[key] = body[key].trim();
-      }
-
-      if (!rules[key](body[key])) {
-        return fail(res, 400, 'Invalid field: ' + key);
-      }
-    }
-
-    const fields =
-      req.method === 'PATCH'
-        ? required.filter((key) => Object.hasOwn(body, key))
-        : required;
-
-    const result = validatePayload(body, fields);
-
-    if (!result.valid) {
-      return fail(res, 400, result.errors[0].message);
-    }
-
-    next();
-  };
-}
-
-export function jsonError(err, req, res, next) {
-  if (err?.type === 'entity.parse.failed') {
-    return fail(res, 400, 'Invalid JSON');
+    return { conflict: false, workspaceId: verified };
   }
 
-  next(err);
+  const candidates = [headerWs, queryWs, bodyWsTrimmed].filter(Boolean);
+  const unique = new Set(candidates);
+  if (unique.size > 1) {
+    return { conflict: true, workspaceId: null };
+  }
+
+  const fallback =
+    candidates[0] ||
+    String(req.user?.workspaceId || req.user?.workspace_id || '').trim();
+
+  return { conflict: false, workspaceId: fallback || null };
 }
+
+async function safeCount(sql, workspaceId) {
+  try {
+    const res = await query(sql, [workspaceId]);
+    return { count: res.rows?.[0]?.total ?? 0, missingTable: false };
+  } catch (err) {
+    if (err?.code === '42P01') {
+      return { count: 0, missingTable: true };
+    }
+    throw err;
+  }
+}
+
+function normalizeOptionalText(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+router.use(requireAuth);
+
+// GET /api/management/overview
+router.get(
+  '/overview',
+  requireWorkspaceMember({ minRole: 'viewer' }),
+  requireWorkspacePermission('projects:read'),
+  async (req, res, next) => {
+    try {
+      const { conflict, workspaceId } = resolveWorkspaceId(req);
+      if (conflict) {
+        return fail(res, 403, 'Workspace ID mismatch across request sources');
+      }
+      if (!workspaceId) {
+        return fail(res, 400, 'Workspace context is required');
+      }
+
+      const [projects, tasks, members] = await Promise.all([
+        safeCount(
+          `SELECT COUNT(*)::int AS total
+           FROM projects
+           WHERE workspace_id::text = $1::text`,
+          workspaceId
+        ),
+        safeCount(
+          `SELECT COUNT(*)::int AS total
+           FROM tasks
+           WHERE workspace_id::text = $1::text`,
+          workspaceId
+        ),
+        safeCount(
+          `SELECT COUNT(*)::int AS total
+           FROM workspace_members
+           WHERE workspace_id::text = $1::text
+             AND COALESCE(status, 'active') IN ('active', 'Active')`,
+          workspaceId
+        ),
+      ]);
+
+      return ok(res, 'Workspace management overview', {
+        workspaceId,
+        projects: projects.count,
+        tasks: tasks.count,
+        members: members.count,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+// PATCH /api/management/workspace-settings
+router.patch(
+  '/workspace-settings',
+  requireWorkspaceMember({ minRole: 'admin' }),
+  requireWorkspacePermission('settings:manage'),
+  validate(
+    {
+      name: text(120),
+      description: text(500),
+    },
+    []
+  ),
+  async (req, res, next) => {
+    try {
+      const { conflict, workspaceId } = resolveWorkspaceId(req);
+      if (conflict) {
+        return fail(res, 403, 'Workspace ID mismatch across request sources');
+      }
+      if (!workspaceId) {
+        return fail(res, 400, 'Workspace context is required');
+      }
+
+      const name = normalizeOptionalText(req.body?.name);
+      const description = normalizeOptionalText(req.body?.description);
+
+      let updated;
+      try {
+        updated = await query(
+          `UPDATE workspaces
+           SET name = COALESCE($2, name),
+               description = COALESCE($3, description),
+               updated_at = NOW()
+           WHERE id::text = $1::text
+           RETURNING id, name, description, updated_at`,
+          [workspaceId, name, description]
+        );
+      } catch (err) {
+        if (err?.code === '42703') {
+          updated = await query(
+            `UPDATE workspaces
+             SET name = COALESCE($2, name),
+                 description = COALESCE($3, description)
+             WHERE id::text = $1::text
+             RETURNING id, name, description`,
+            [workspaceId, name, description]
+          );
+        } else {
+          throw err;
+        }
+      }
+
+      if (updated.rowCount === 0) {
+        return fail(res, 404, 'Workspace not found');
+      }
+
+      return ok(res, 'Workspace settings updated', updated.rows[0]);
+    } catch (err) {
+      if (err?.code === '42P01') {
+        return fail(res, 501, 'Workspaces table is not configured');
+      }
+      return next(err);
+    }
+  }
+);
+
+export default router;

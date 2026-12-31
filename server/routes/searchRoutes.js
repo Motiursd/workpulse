@@ -9,6 +9,7 @@ import {
 const router = express.Router();
 
 const ALLOWED_TYPES = new Set(['project', 'task', 'doc', 'member']);
+const MEMBER_SEARCH_ROLES = new Set(['admin', 'owner', 'lead', 'member']);
 
 function escapeLike(value) {
   return value.replace(/[%_\\]/g, '\\$&');
@@ -38,15 +39,14 @@ function getRequestedWorkspaceId(req) {
   return { conflict: false, workspaceId: trimmed || null };
 }
 
+function canSearchMemberDirectory(role) {
+  return MEMBER_SEARCH_ROLES.has(String(role || '').toLowerCase().trim());
+}
+
 function mapFallbackResults(req, workspaceId, q, types, limit) {
   const needle = q.toLowerCase();
   const out = [];
-  const canReadTeam =
-    req.workspaceRole === 'admin' ||
-    req.workspaceRole === 'owner' ||
-    req.workspaceRole === 'lead' ||
-    req.workspaceRole === 'member' ||
-    req.workspaceRole === 'viewer';
+  const canReadTeam = canSearchMemberDirectory(req.workspaceRole);
 
   if (types.has('project') && req.app?.locals?.projects instanceof Map) {
     for (const [id, p] of req.app.locals.projects.entries()) {
@@ -87,7 +87,7 @@ function mapFallbackResults(req, workspaceId, q, types, limit) {
   if (types.has('member') && canReadTeam && req.app?.locals?.team instanceof Map) {
     for (const [id, m] of req.app.locals.team.entries()) {
       const ws = m?.workspaceId ?? m?.workspace_id ?? null;
-      if (String(ws) !== String(workspaceId)) continue;
+      if (!ws || String(ws) !== String(workspaceId)) continue;
       const name = String(m?.name || '');
       const email = String(m?.email || '');
       if (name.toLowerCase().includes(needle) || email.toLowerCase().includes(needle)) {
@@ -128,7 +128,9 @@ router.get(
     try {
       const { conflict, workspaceId } = getRequestedWorkspaceId(req);
       if (conflict) {
-        return res.status(403).json({ error: 'Workspace ID mismatch between query and header' });
+        return res
+          .status(403)
+          .json({ error: 'Workspace ID mismatch between query and header' });
       }
       if (!workspaceId) {
         return res.status(400).json({ error: 'Workspace context required' });
@@ -155,11 +157,7 @@ router.get(
       const pattern = `%${escapeLike(q)}%`;
       const perTypeLimit = Math.max(2, Math.min(limit, 8));
       const canSearchMembers =
-        types.has('member') &&
-        (req.workspaceRole === 'admin' ||
-          req.workspaceRole === 'owner' ||
-          req.workspaceRole === 'lead' ||
-          req.workspaceRole === 'member');
+        types.has('member') && canSearchMemberDirectory(req.workspaceRole);
 
       const [tasksRes, projectsRes, docsRes, membersRes] = await Promise.all([
         types.has('task')
