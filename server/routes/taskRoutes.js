@@ -16,6 +16,7 @@ import {
 import {
   requireAuth,
   requireAdmin,
+  requireWorkspaceMember,
   filterItemsForUser,
 } from '../middleware/rbac.js';
 
@@ -134,7 +135,7 @@ function normalizeTaskQuery(req, res, next) {
       return originalJson(body);
     }
 
-    const scoped = filterItemsForUser(extracted.list, req.user);
+    const scoped = filterItemsForUser(extracted.list, req.user, req.workspaceRole);
     const {
       search: q,
       status: st,
@@ -231,15 +232,59 @@ async function updateTaskStatus(req, res, next) {
   }
 }
 
-router.get('/', requireAuth, normalizeTaskQuery, listTasks);
-router.get('/timeline', requireAuth, normalizeTaskQuery, listTasks);
-router.get('/:id', requireAuth, validateTaskId, getTask);
-router.use('/:id/comments', validateTaskId, taskCommentRoutes);
-router.use('/:id/attachments', validateTaskId, taskAttachmentRoutes);
-router.post('/', requireAuth, requireAdmin, validateDateRange, createCheck, attachTaskActorMetadata, saveTask);
-router.patch('/:id', requireAuth, requireAdmin, requireNonEmptyPatchBody, validateTaskId, validateDateRange, patchCheck, attachTaskActorMetadata, saveTask);
-router.patch('/:id/dates', requireAuth, requireAdmin, requireNonEmptyPatchBody, validateTaskId, validateDateRange, patchCheck, attachTaskActorMetadata, saveTask);
-router.patch('/:id/status', requireAuth, validateTaskId, updateTaskStatus);
-router.delete('/:id', requireAuth, requireAdmin, validateTaskId, deleteTask);
+router.get('/', requireAuth, requireWorkspaceMember(), normalizeTaskQuery, listTasks);
+router.get('/timeline', requireAuth, requireWorkspaceMember(), normalizeTaskQuery, listTasks);
+router.get('/:id', requireAuth, requireWorkspaceMember(), validateTaskId, getTask);
+router.use('/:id/comments', requireAuth, requireWorkspaceMember(), validateTaskId, taskCommentRoutes);
+router.use('/:id/attachments', requireAuth, requireWorkspaceMember(), validateTaskId, taskAttachmentRoutes);
+router.post(
+  '/',
+  requireAuth,
+  requireWorkspaceMember({ minRole: 'admin' }),
+  requireAdmin,
+  validateDateRange,
+  createCheck,
+  attachTaskActorMetadata,
+  saveTask
+);
+router.patch(
+  '/:id',
+  requireAuth,
+  requireWorkspaceMember({ minRole: 'admin' }),
+  requireAdmin,
+  requireNonEmptyPatchBody,
+  validateTaskId,
+  validateDateRange,
+  patchCheck,
+  attachTaskActorMetadata,
+  saveTask
+);
+router.patch(
+  '/:id/dates',
+  requireAuth,
+  requireWorkspaceMember({ minRole: 'admin' }),
+  requireAdmin,
+  requireNonEmptyPatchBody,
+  validateTaskId,
+  validateDateRange,
+  patchCheck,
+  attachTaskActorMetadata,
+  saveTask
+);
+router.patch(
+  '/:id/status',
+  requireAuth,
+  requireWorkspaceMember(),
+  validateTaskId,
+  updateTaskStatus
+);
+router.delete(
+  '/:id',
+  requireAuth,
+  requireWorkspaceMember({ minRole: 'admin' }),
+  requireAdmin,
+  validateTaskId,
+  deleteTask
+);
 
 export default router;
