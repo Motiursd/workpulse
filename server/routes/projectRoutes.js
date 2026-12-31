@@ -4,7 +4,7 @@ import {
   date,
   text,
   validate,
-} from '../management.js';
+} from '../validation.js';
 
 import {
   listProjects,
@@ -16,6 +16,7 @@ import {
 import {
   requireAuth,
   requireAdmin,
+  requireWorkspaceMember,
   filterItemsForUser,
 } from '../middleware/rbac.js';
 
@@ -29,18 +30,39 @@ const ALLOWED_STATUSES = [
   'Completed',
 ];
 
+function isValidDateRule(value) {
+  if (value === undefined || value === null || String(value).trim() === '') {
+    return true;
+  }
+  return !Number.isNaN(Date.parse(String(value).trim()));
+}
+
 function nonEmptyText(max) {
   return (value) =>
     typeof value === 'string' && value.trim().length > 0 && value.length <= max;
 }
 
+function optionalTextRule(max) {
+  return (value) => {
+    if (value === undefined || value === null) return true;
+    if (typeof value === 'string') return value.length <= max;
+    if (value && typeof value.maxLength === 'number') return value.maxLength <= max;
+    return false;
+  };
+}
+
+const deadlineRule = typeof date === 'function' ? isValidDateRule : isValidDateRule;
+const categoryRule = typeof text === 'function' ? optionalTextRule(100) : optionalTextRule(100);
+const leadRule = typeof text === 'function' ? optionalTextRule(120) : optionalTextRule(120);
+const descriptionRule = typeof text === 'function' ? optionalTextRule(2000) : optionalTextRule(2000);
+
 const createCheck = validate(
   {
     name: nonEmptyText(150),
-    category: text(100),
-    lead: text(120),
-    description: text(2000),
-    deadline: date,
+    category: categoryRule,
+    lead: leadRule,
+    description: descriptionRule,
+    deadline: deadlineRule,
     progress: (v) => Number.isInteger(v) && v >= 0 && v <= 100,
     status: (v) => ALLOWED_STATUSES.includes(v),
   },
@@ -50,15 +72,42 @@ const createCheck = validate(
 const patchCheck = validate(
   {
     name: nonEmptyText(150),
-    category: text(100),
-    lead: text(120),
-    description: text(2000),
-    deadline: date,
+    category: categoryRule,
+    lead: leadRule,
+    description: descriptionRule,
+    deadline: deadlineRule,
     progress: (v) => Number.isInteger(v) && v >= 0 && v <= 100,
     status: (v) => ALLOWED_STATUSES.includes(v),
   },
   []
 );
+
+function validateProjectPayload(req, res, next) {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const isCreate = req.method === 'POST';
+
+  if (isCreate || Object.prototype.hasOwnProperty.call(body, 'name')) {
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    if (!name || name.length > 150) {
+      return res.status(400).json({
+        ok: false,
+        error: { code: 'BAD_REQUEST', message: 'Invalid project name' },
+      });
+    }
+  }
+
+  if (Object.prototype.hasOwnProperty.call(body, 'progress')) {
+    const p = Number(body.progress);
+    if (!Number.isInteger(p) || p < 0 || p > 100) {
+      return res.status(400).json({
+        ok: false,
+        error: { code: 'BAD_REQUEST', message: 'Invalid progress' },
+      });
+    }
+  }
+
+  return next();
+}
 
 function normalizeProjectQuery(req, res, next) {
   const rawPage = Array.isArray(req.query?.page) ? req.query.page[0] : req.query?.page;
@@ -74,7 +123,6 @@ function normalizeProjectQuery(req, res, next) {
   const category = String(req.query?.category ?? '').trim().toLowerCase();
   const lead = String(req.query?.lead ?? '').trim().toLowerCase();
 
-  // req.query mutate করা হবে না, যাতে listQuery.js strict 400 validation করতে পারে।
   req.listOptions = { page, limit, search, status, category, lead };
 
   const originalJson = res.json.bind(res);
@@ -83,7 +131,6 @@ function normalizeProjectQuery(req, res, next) {
       return originalJson(body);
     }
 
-    // sendList-এর pagination/sorting রেসপন্স অক্ষত রাখো।
     if (Object.prototype.hasOwnProperty.call(body, 'pagination')) {
       return originalJson(body);
     }
@@ -104,7 +151,7 @@ function normalizeProjectQuery(req, res, next) {
       return originalJson(body);
     }
 
-    const scoped = filterItemsForUser(extracted.list, req.user);
+    const scoped = filterItemsForUser(extracted.list, req.user, req.workspaceRole);
     const {
       search: q,
       status: st,
@@ -168,7 +215,7 @@ function attachActorMetadata(req, res, next) {
 
 function validateProjectId(req, _res, next) {
   const id = String(req.params?.id || '').trim();
-  if (!id || id.length > 120) {
+  if (!id || id.toLowerCase() === 'unknown' || id.length > 120) {
     const err = new Error('Invalid project id.');
     err.status = 400;
     return next(err);
@@ -176,37 +223,56 @@ function validateProjectId(req, _res, next) {
   return next();
 }
 
-router.get('/', requireAuth, normalizeProjectQuery, listProjects);
-router.get('/:id', requireAuth, validateProjectId, getProject);
+router.get(
+  '/',
+  requireAuth,
+  requireWorkspaceMember(),
+  normalizeProjectQuery,
+  listProjects
+);
+router.get(
+  '/:id',
+  requireAuth,
+  requireWorkspaceMember(),
+  validateProjectId,
+  getProject
+);
 router.post(
   '/',
   requireAuth,
+  requireWorkspaceMember({ minRole: 'admin' }),
   requireAdmin,
   attachActorMetadata,
+  validateProjectPayload,
   createCheck,
   saveProject
 );
 router.patch(
   '/:id',
   requireAuth,
+  requireWorkspaceMember({ minRole: 'admin' }),
   requireAdmin,
   validateProjectId,
   attachActorMetadata,
+  validateProjectPayload,
   patchCheck,
   saveProject
 );
 router.put(
   '/:id',
   requireAuth,
+  requireWorkspaceMember({ minRole: 'admin' }),
   requireAdmin,
   validateProjectId,
   attachActorMetadata,
+  validateProjectPayload,
   patchCheck,
   saveProject
 );
 router.delete(
   '/:id',
   requireAuth,
+  requireWorkspaceMember({ minRole: 'admin' }),
   requireAdmin,
   validateProjectId,
   deleteProject

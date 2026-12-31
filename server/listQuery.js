@@ -1,4 +1,4 @@
-import { fail, ok } from './management.js';
+import { fail, ok } from './validation.js';
 
 const controls = ['search', 'page', 'limit', 'sortBy', 'order'];
 const collator = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
@@ -22,7 +22,12 @@ function compare(a, b, key) {
 }
 
 export function sendList(req, res, records, config) {
-  const query = req.query && typeof req.query === 'object' ? req.query : {};
+  const rawQuery = req.query && typeof req.query === 'object' ? req.query : {};
+  const query = {};
+  for (const [key, value] of Object.entries(rawQuery)) {
+    if (key === 'workspaceId' || value === undefined) continue;
+    query[key] = value;
+  }
 
   for (const [key, value] of Object.entries(query)) {
     if (!controls.includes(key) && !config.filters.includes(key)) {
