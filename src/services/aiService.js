@@ -1,4 +1,4 @@
-import apiClient, { ApiConnectionError } from './apiClient.js';
+﻿import apiClient, { ApiConnectionError } from './apiClient.js';
 
 export const PROMPT_TEMPLATES = [
   {
@@ -52,7 +52,7 @@ function buildFallbackResponse(promptText, contextLabel = 'WorkPulse') {
 export async function generateAIAssistance({
   prompt,
   contextTitle = 'WorkPulse',
-  mode = 'general',
+  mode,
   tasks,
   project,
 }) {
@@ -63,7 +63,7 @@ export async function generateAIAssistance({
     const raw = await apiClient.post('/ai/assist', {
       prompt: cleanPrompt,
       context: contextTitle,
-      mode,
+      ...(mode ? { mode } : {}),
       ...(Array.isArray(tasks) ? { tasks } : {}),
       ...(project && typeof project === 'object' ? { project } : {}),
     });
